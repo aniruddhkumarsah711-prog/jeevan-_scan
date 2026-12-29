@@ -1,0 +1,542 @@
+#!/usr/bin/env python3
+"""Jeevan Scan companion-computer program (runs on the Jetson, or on a laptop).
+
+  python3 drone_server.py                          # built-in mock drone, no installs
+  python3 drone_server.py --drone udpin://0.0.0.0:14540   # PX4 SITL (needs: pip install mavsdk)
+  python3 drone_server.py --drone serial:///dev/ttyACM0:921600   # real flight controller
+
+It serves dashboard.html, accepts commands and publishes telemetry. The flight
+controller still does stabilisation and its own failsafes; this only sends
+high-level commands.
+"""
+import argparse, asyncio, json, math, secrets, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+HERE = Path(__file__).resolve().parent
+
+# ---- Safety limits: review these for your airframe and test site ----
+ALT_M = 12.0            # search height above home; must clear every obstacle
+MAX_RADIUS_M = 100.0    # geofence for waypoints
+MIN_TAKEOFF_BATT = 40
+RTH_BATT = 30
+LAND_BATT = 15
+LINK_TIMEOUT_S = 10.0   # no dashboard contact for this long -> return home
+WP_REACHED_M = 1.5
+WINCH_TIMEOUT_S = 10.0  # longest wait for the pod before RTH/landing goes ahead
+MAX_TILT_DEG = 35.0     # more lean than this while searching -> stop and hover
+MOTOR_IDLE_S = 10.0     # motors switch off if no takeoff follows
+PILOT_MODES = {"MANUAL", "ALTCTL", "POSCTL", "ACRO", "STABILIZED", "RATTITUDE"}
+
+
+class CommandError(Exception):
+    pass
+
+
+# ================= Drone backends =================
+# Positions are metres from the take-off point: n(orth), e(ast), alt.
+
+class MockDrone:
+    """Software-only drone for testing the whole chain without hardware."""
+    kind = "MOCK"
+
+    def __init__(self):
+        self.n = self.e = self.alt = 0.0
+        self.batt, self.armed, self.mode = 96.0, False, "HOLD"
+        self.target, self.healthy, self.connected = None, True, True
+        self.tilt = 0.0
+
+    async def connect(self):
+        asyncio.create_task(self._physics())
+
+    async def _physics(self):
+        dt = 0.05
+        while True:
+            await asyncio.sleep(dt)
+            if not self.armed:
+                continue
+            self.batt = max(0.0, self.batt - 0.08 * dt)
+            if self.target:
+                tn, te, ta = self.target
+                d = math.dist((self.n, self.e, self.alt), self.target)
+                if d > 0.01:
+                    k = min(1.0, 5.0 * dt / d)
+                    self.n += (tn - self.n) * k
+                    self.e += (te - self.e) * k
+                    self.alt += (ta - self.alt) * k
+            if self.mode in ("LAND", "RETURN_TO_LAUNCH") and self.alt < 0.05 \
+                    and math.hypot(self.n - self.target[0], self.e - self.target[1]) < 0.2:
+                self.armed, self.mode, self.alt = False, "HOLD", 0.0
+
+    async def arm(self):
+        self.armed, self.mode, self.target = True, "HOLD", None
+
+    async def disarm(self):
+        self.armed = False
+
+    async def takeoff(self, alt):
+        self.armed, self.mode, self.target = True, "TAKEOFF", (self.n, self.e, alt)
+
+    async def goto(self, n, e, alt):
+        self.mode, self.target = "HOLD", (n, e, alt)
+
+    async def hold(self):
+        self.mode, self.target = "HOLD", (self.n, self.e, self.alt)
+
+    async def rth(self):
+        self.mode = "RETURN_TO_LAUNCH"
+        self.target = (0.0, 0.0, max(self.alt, ALT_M))
+        asyncio.create_task(self._descend_at_home())
+
+    async def _descend_at_home(self):
+        while self.mode == "RETURN_TO_LAUNCH" and self.armed:
+            if math.hypot(self.n, self.e) < 0.2:
+                self.target = (0.0, 0.0, 0.0)
+                return
+            await asyncio.sleep(0.1)
+
+    async def land(self):
+        self.mode, self.target = "LAND", (self.n, self.e, 0.0)
+
+
+class MavsdkDrone:
+    """PX4 via MAVSDK-Python. Test in SITL before any real flight."""
+    kind = "MAVSDK"
+
+    def __init__(self, address):
+        from mavsdk import System
+        self.address, self.sys = address, System()
+        self.n = self.e = self.alt = 0.0
+        self.batt, self.armed, self.mode = 0.0, False, "UNKNOWN"
+        self.healthy = self.connected = False
+        self.tilt = 0.0
+        self.home = None  # (lat, lon, absolute altitude)
+
+    async def connect(self):
+        await self.sys.connect(system_address=self.address)
+        for coro in (self._conn(), self._pos(), self._batt(), self._armed(),
+                     self._mode(), self._health(), self._home(), self._attitude()):
+            asyncio.create_task(coro)
+
+    async def _conn(self):
+        async for s in self.sys.core.connection_state():
+            self.connected = s.is_connected
+
+    async def _home(self):
+        async for h in self.sys.telemetry.home():
+            self.home = (h.latitude_deg, h.longitude_deg, h.absolute_altitude_m)
+
+    async def _pos(self):
+        async for p in self.sys.telemetry.position():
+            if not self.home:
+                continue
+            lat0, lon0, _ = self.home
+            self.n = (p.latitude_deg - lat0) * 111320.0
+            self.e = (p.longitude_deg - lon0) * 111320.0 * math.cos(math.radians(lat0))
+            self.alt = p.relative_altitude_m
+
+    async def _batt(self):
+        async for b in self.sys.telemetry.battery():
+            if not math.isnan(b.remaining_percent):
+                self.batt = b.remaining_percent  # 0..100
+
+    async def _armed(self):
+        async for a in self.sys.telemetry.armed():
+            self.armed = a
+
+    async def _mode(self):
+        async for m in self.sys.telemetry.flight_mode():
+            self.mode = m.name
+
+    async def _health(self):
+        async for h in self.sys.telemetry.health():
+            self.healthy = h.is_global_position_ok and h.is_home_position_ok and h.is_armable
+
+    async def _attitude(self):
+        async for a in self.sys.telemetry.attitude_euler():
+            self.tilt = max(abs(a.roll_deg), abs(a.pitch_deg))
+
+    async def arm(self):
+        await self.sys.action.arm()
+
+    async def disarm(self):
+        await self.sys.action.disarm()  # ground only; never use kill()
+
+    async def takeoff(self, alt):
+        await self.sys.action.set_takeoff_altitude(alt)
+        await self.sys.action.arm()
+        await self.sys.action.takeoff()
+
+    async def goto(self, n, e, alt):
+        lat0, lon0, abs0 = self.home
+        lat = lat0 + n / 111320.0
+        lon = lon0 + e / (111320.0 * math.cos(math.radians(lat0)))
+        yaw = math.degrees(math.atan2(e - self.e, n - self.n))
+        await self.sys.action.goto_location(lat, lon, abs0 + alt, yaw)
+
+    async def hold(self):
+        await self.sys.action.hold()
+
+    async def rth(self):
+        await self.sys.action.return_to_launch()
+
+    async def land(self):
+        await self.sys.action.land()
+
+
+# ================= Payload (winch, radar, cameras) =================
+
+class MockPayload:
+    simulated = True
+
+    def __init__(self):
+        self.drop = 0.0
+
+    async def deploy(self, metres):
+        while self.drop < metres:
+            await asyncio.sleep(0.1)
+            self.drop = min(metres, self.drop + 0.4)
+
+    async def retract(self):
+        while self.drop > 0:
+            await asyncio.sleep(0.1)
+            self.drop = max(0.0, self.drop - 0.6)
+
+    async def scan(self):
+        await asyncio.sleep(2)
+        return {"temp_c": 35.4, "rpm": 15, "confidence_pct": 80}
+
+
+class HardwarePayload:
+    """Fill these in for your winch, XeThru radar and Hadron camera.
+    Until then they refuse, so the dashboard never shows made-up detections."""
+    simulated, drop = False, 0.0
+
+    async def deploy(self, metres):
+        raise CommandError("Winch driver not implemented")
+
+    async def retract(self):
+        if self.drop:
+            raise CommandError("Winch driver not implemented")
+
+    async def scan(self):
+        raise CommandError("Radar/thermal driver not implemented")
+
+
+# ================= Mission controller =================
+
+class Controller:
+    def __init__(self, drone, payload):
+        self.drone, self.payload = drone, payload
+        self.state, self.route, self.wp = "IDLE", [], 0
+        self.detections, self.events, self.seq = [], [], 0
+        self.last_seen = time.monotonic()
+        self.lock, self.sent_wp, self.winch = asyncio.Lock(), None, None
+        self.prev_mode, self.armed_at = None, 0.0
+
+    def event(self, text, level="info"):
+        self.seq += 1
+        self.events = (self.events + [{"seq": self.seq, "text": text, "level": level}])[-50:]
+        print(f"[{level}] {text}", flush=True)
+
+    @property
+    def flying(self):
+        return self.drone.armed
+
+    async def command(self, name, args):
+        async with self.lock:
+            fn = getattr(self, f"cmd_{name}", None)
+            if not fn:
+                raise CommandError(f"Unknown command: {name}")
+            if not self.drone.connected:
+                raise CommandError("Flight controller not connected")
+            msg = await fn(args)
+            self.event(f"{name}: {msg}")
+            return msg
+
+    async def cmd_start(self, args):
+        d = self.drone
+        if self.flying and self.state != "MOTORS_ON":
+            raise CommandError("Already flying")
+        if not d.healthy:
+            raise CommandError("Preflight failed: GPS/home position not ready")
+        if d.batt < MIN_TAKEOFF_BATT:
+            raise CommandError(f"Preflight failed: battery {d.batt:.0f}%")
+        try:
+            route = [(float(p["n"]), float(p["e"])) for p in args["waypoints"]]
+        except (KeyError, TypeError, ValueError):
+            raise CommandError("Bad waypoint list")
+        if not route or len(route) > 50:
+            raise CommandError("Need 1 to 50 waypoints")
+        if any(not math.hypot(n, e) <= MAX_RADIUS_M for n, e in route):
+            raise CommandError(f"Waypoint outside {MAX_RADIUS_M:.0f} m geofence")
+        self.route, self.wp, self.sent_wp = route, 0, None
+        self.detections, self.prev_mode = [], d.mode
+        await d.takeoff(ALT_M)
+        self.state = "TAKEOFF"
+        return f"taking off to {ALT_M:.0f} m, {len(route)} waypoints"
+
+    async def cmd_motors_on(self, args):
+        d = self.drone
+        if self.flying:
+            raise CommandError("Motors are already on")
+        if not d.healthy or d.batt < MIN_TAKEOFF_BATT:
+            raise CommandError("Preflight failed: check GPS and battery")
+        self.prev_mode = d.mode
+        await d.arm()
+        self.state, self.armed_at = "MOTORS_ON", time.monotonic()
+        return f"motors idling, off again in {MOTOR_IDLE_S:.0f} s unless you take off"
+
+    async def cmd_motors_off(self, args):
+        if self.state != "MOTORS_ON":
+            raise CommandError("Only allowed on the ground after Motors On")
+        await self.drone.disarm()
+        self.state = "IDLE"
+        return "motors off"
+
+    async def check_stability(self):
+        """PX4 does the stabilising. This only stops the search if the drone leans too far."""
+        if self.drone.tilt <= MAX_TILT_DEG or self.state not in ("TAKEOFF", "SEARCH"):
+            return False
+        await self.drone.hold()
+        self.state, self.sent_wp = "PAUSED", None
+        self.event(f"Unstable: tilt {self.drone.tilt:.0f} deg, holding position", "warn")
+        return True
+
+    def require_software_control(self):
+        d = self.drone
+        if self.state == "PILOT" or (d.mode in PILOT_MODES and d.mode != self.prev_mode):
+            raise CommandError("RC pilot has control")
+        if self.state == "MOTORS_ON":
+            raise CommandError("On the ground: use Motors Off")
+
+    async def cmd_pause(self, args):
+        if self.state not in ("TAKEOFF", "SEARCH"):
+            raise CommandError("Nothing to pause")
+        await self.drone.hold()
+        self.state, self.sent_wp = "PAUSED", None
+        return "holding position"
+
+    async def cmd_resume(self, args):
+        if self.state != "PAUSED":
+            raise CommandError("Not paused")
+        if self.payload.drop > 0:
+            raise CommandError("Retract the pod first")
+        if self.drone.alt < ALT_M - 1:
+            await self.drone.goto(self.drone.n, self.drone.e, ALT_M)
+            self.state = "TAKEOFF"
+        else:
+            self.state = "SEARCH"
+        return "search resumed"
+
+    async def cmd_rth(self, args):
+        if not self.flying:
+            raise CommandError("Not flying")
+        self.require_software_control()
+        await self._come_home("RTH")
+        return "returning to launch"
+
+    async def cmd_land(self, args):
+        if not self.flying:
+            raise CommandError("Not flying")
+        self.require_software_control()
+        await self._come_home("LANDING")
+        return "landing here"
+
+    async def _come_home(self, state):
+        if self.winch and not self.winch.done():
+            self.winch.cancel()
+        try:
+            await asyncio.wait_for(self.payload.retract(), WINCH_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            self.event("Winch stuck: going ahead with pod hanging", "error")
+        except Exception as ex:  # a winch fault must never block RTH
+            self.event(f"Pod retract failed: {ex}", "error")
+        await (self.drone.rth() if state == "RTH" else self.drone.land())
+        self.state = state
+
+    async def cmd_deploy_pod(self, args):
+        if self.state != "PAUSED":
+            raise CommandError("Pause over the target first")
+        if self.winch and not self.winch.done():
+            raise CommandError("Winch is busy")
+        # never lower the pod closer than 1 m to home-level ground
+        metres = min(8.0, max(0.0, self.drone.alt - 1.0))
+        await self._run_winch(self.payload.deploy(metres))
+        return f"lowering pod {metres:.1f} m"
+
+    async def cmd_retract_pod(self, args):
+        if self.winch and not self.winch.done():
+            self.winch.cancel()
+        await self._run_winch(self.payload.retract())
+        return "retracting pod"
+
+    async def _run_winch(self, coro):
+        self.winch = asyncio.create_task(coro)
+        await asyncio.sleep(0.05)          # surface immediate driver errors
+        if self.winch.done() and self.winch.exception():
+            raise self.winch.exception()
+
+    async def cmd_scan(self, args):
+        if self.state != "PAUSED" or self.payload.drop < 1:
+            raise CommandError("Pause and deploy the pod first")
+        if self.winch and not self.winch.done():
+            raise CommandError("Wait for the pod to finish moving")
+        r = await self.payload.scan()
+        d = self.drone
+        self.detections.append({
+            "id": f"T-{len(self.detections) + 1:02d}", "n": round(d.n, 1), "e": round(d.e, 1),
+            "simulated": self.payload.simulated, **r})
+        return "possible vital sign logged - needs human verification"
+
+    async def run(self):
+        while True:
+            await asyncio.sleep(0.2)
+            try:
+                async with self.lock:
+                    await self._tick()
+            except Exception as ex:
+                self.event(f"Control error: {ex}", "error")
+
+    async def _tick(self):
+        d = self.drone
+        if not self.flying:
+            if self.state != "IDLE":
+                self.state = "IDLE"
+                self.event("Landed and disarmed")
+            return
+        if self.state == "PILOT":
+            return
+        changed, self.prev_mode = d.mode != self.prev_mode, d.mode
+        if d.mode in PILOT_MODES and changed:  # RC pilot takes priority
+            if self.winch:
+                self.winch.cancel()
+            self.state = "PILOT"
+            self.event("RC pilot has control; software commands stopped", "warn")
+            return
+        if self.state == "MOTORS_ON":
+            if time.monotonic() - self.armed_at > MOTOR_IDLE_S or d.batt <= RTH_BATT \
+                    or time.monotonic() - self.last_seen > LINK_TIMEOUT_S:
+                await d.disarm()
+                self.state = "IDLE"
+                self.event("Motors switched off on the ground")
+            return
+        if d.batt <= LAND_BATT and self.state != "LANDING":
+            self.event(f"Battery {d.batt:.0f}%: landing now", "error")
+            await self._come_home("LANDING")
+        elif d.batt <= RTH_BATT and self.state not in ("RTH", "LANDING"):
+            self.event(f"Battery {d.batt:.0f}%: returning home", "warn")
+            await self._come_home("RTH")
+        elif time.monotonic() - self.last_seen > LINK_TIMEOUT_S and self.state not in ("RTH", "LANDING"):
+            self.event("Dashboard link lost: returning home", "warn")
+            await self._come_home("RTH")
+        elif await self.check_stability():
+            return
+        elif self.state == "TAKEOFF" and d.alt >= ALT_M - 1:
+            self.state, self.sent_wp = "SEARCH", None
+        elif self.state == "SEARCH":
+            if self.wp >= len(self.route):
+                self.event("Search route complete")
+                await self._come_home("RTH")
+                return
+            n, e = self.route[self.wp]
+            if math.hypot(d.n - n, d.e - e) < WP_REACHED_M:
+                self.wp += 1
+                self.event(f"Waypoint {self.wp}/{len(self.route)} reached")
+            elif self.sent_wp != self.wp:
+                await d.goto(n, e, ALT_M)
+                self.sent_wp = self.wp
+
+    def snapshot(self):
+        d = self.drone
+        return {
+            "backend": d.kind, "connected": d.connected, "healthy": d.healthy,
+            "state": self.state, "armed": d.armed, "mode": d.mode,
+            "n": d.n, "e": d.e, "alt": d.alt, "battery": d.batt, "tilt": d.tilt,
+            "pod_drop_m": self.payload.drop, "payload_simulated": self.payload.simulated,
+            "waypoint": self.wp, "waypoints": len(self.route),
+            "detections": self.detections, "events": self.events,
+        }
+
+
+# ================= Web server =================
+
+def make_handler(ctl, loop, token):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def reply(self, code, body, ctype="application/json"):
+            data = body if isinstance(body, bytes) else json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def authorised(self):
+            return secrets.compare_digest(self.headers.get("X-Token", "").encode(), token.encode())
+
+        def do_GET(self):
+            path = urlparse(self.path).path
+            if path == "/":
+                html = (HERE / "dashboard.html").read_text(encoding="utf-8")
+                head, sep, tail = html.rpartition("</body>")
+                page = head + '<script src="/link.js"></script>\n' + sep + tail
+                self.reply(200, page.encode(), "text/html; charset=utf-8")
+            elif path == "/link.js":
+                self.reply(200, (HERE / "link.js").read_bytes(), "text/javascript")
+            elif path == "/api/state":
+                if not self.authorised():
+                    return self.reply(401, {"ok": False, "message": "Bad token"})
+                async def read():
+                    ctl.last_seen = time.monotonic()
+                    return ctl.snapshot()
+                self.reply(200, asyncio.run_coroutine_threadsafe(read(), loop).result(5))
+            else:
+                self.reply(404, {"ok": False, "message": "Not found"})
+
+        def do_POST(self):
+            if self.path != "/api/command":
+                return self.reply(404, {"ok": False, "message": "Not found"})
+            if not self.authorised():
+                return self.reply(401, {"ok": False, "message": "Bad token"})
+            try:
+                size = int(self.headers.get("Content-Length", 0))
+                if not 0 < size <= 20000:
+                    raise CommandError("Bad request size")
+                req = json.loads(self.rfile.read(size))
+                fut = asyncio.run_coroutine_threadsafe(
+                    ctl.command(str(req["cmd"]), req.get("args") or {}), loop)
+                self.reply(200, {"ok": True, "message": fut.result(15)})
+            except Exception as ex:
+                self.reply(400, {"ok": False, "message": str(ex) or type(ex).__name__})
+
+    return Handler
+
+
+async def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--drone", default="mock")
+    ap.add_argument("--host", default="127.0.0.1", help="0.0.0.0 to allow other devices")
+    ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--token", default=None)
+    a = ap.parse_args()
+    token = a.token or secrets.token_urlsafe(12)
+    mock = a.drone == "mock"
+    drone = MockDrone() if mock else MavsdkDrone(a.drone)
+    await drone.connect()
+    ctl = Controller(drone, MockPayload() if mock else HardwarePayload())
+    server = ThreadingHTTPServer((a.host, a.port), make_handler(ctl, asyncio.get_running_loop(), token))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    print(f"Open: http://localhost:{a.port}/?token={token}", flush=True)
+    await ctl.run()
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass
