@@ -1,0 +1,139 @@
+/* Connects the existing dashboard + simulator to drone_server.py.
+   Loaded after the page's own script, so it can reuse its variables and functions. */
+(() => {
+  const token = new URLSearchParams(location.search).get("token") || "";
+  if (typeof step !== "function") { alert("3D library did not load; live link not started."); return; }
+
+  let t = null, online = false, lastSeq = 0;
+  // Keep the on-screen route, remove the invented targets and obstacles.
+  const home = scenario.home;
+  const route = scenario.waypoints.slice(1, -1).map(p => ({ n: -(p.z - home.z), e: p.x - home.x }));
+  scenario = { ...scenario, name: "LIVE DRONE LINK", targets: [], obstacles: [] };
+  resetSim();
+
+  const bar = document.createElement("div");
+  bar.style.cssText = "position:fixed;left:50%;bottom:6px;transform:translateX(-50%);z-index:999;background:#0f172a;border:1px solid #38bdf8;border-radius:8px;padding:6px 8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;font:11px monospace;color:#e2e8f0;max-width:96vw";
+  bar.innerHTML = '<b id="lk-status">CONNECTING</b>' +
+    [["motors_on","Motors On"],["motors_off","Motors Off"],["pause","Pause"],["resume","Resume"],["deploy_pod","Deploy Pod"],["scan","Scan"],["retract_pod","Retract Pod"],["rth","Return Home"],["land","LAND"]]
+      .map(([c, l]) => `<button class="btn" data-cmd="${c}" style="background:${c === "land" ? "#dc2626" : "#1e293b"};color:#fff;border:0;border-radius:4px;padding:4px 8px">${l}</button>`).join("") +
+    '<span id="lk-reply"></span>';
+  document.body.appendChild(bar);
+
+  function say(msg, ok) {
+    $("lk-reply").textContent = msg;
+    $("lk-reply").style.color = ok ? "#6ee7b7" : "#fca5a5";
+    $("status-msg").textContent = msg;
+    log(msg, ok ? "text-emerald-300" : "text-red-300");
+  }
+
+  async function send(cmd, args) {
+    say(`> ${cmd} …`, true);
+    try {
+      const r = await fetch("/api/command", { method: "POST", signal: AbortSignal.timeout(16000),
+        headers: { "Content-Type": "application/json", "X-Token": token }, body: JSON.stringify({ cmd, args }) });
+      const j = await r.json();
+      say(`${cmd}: ${j.message}`, j.ok);
+    } catch (e) { say(`${cmd}: NO REPLY - check the drone before retrying`, false); }
+  }
+
+  bar.addEventListener("click", e => { const c = e.target.dataset.cmd; if (c && (c !== "motors_on" || confirm("Motors will spin. Is everyone clear of the propellers?"))) send(c); });
+
+  // Take over the page's own buttons (capture phase runs before their handlers).
+  const simOnly = ["btn-scn-plane","btn-scn-collapse","btn-reset","btn-speed","btn-net-loss","btn-triple-loss","btn-restore","btn-sample","btn-clear-session"];
+  document.addEventListener("click", e => {
+    const b = e.target.closest && e.target.closest("button");
+    if (!b) return;
+    let run = null;
+    if (b.id === "btn-flight-start") run = () => confirm("Take off and fly the search route? Confirm the area is clear and the RC pilot is ready.") && send("start", { waypoints: route });
+    else if (b.id === "btn-flight-rth") run = () => send("rth");
+    else if (b.id === "btn-play") run = () => send(t && t.state === "PAUSED" ? "resume" : "pause");
+    else if (simOnly.includes(b.id)) run = () => say("Disabled while linked to a drone (simulation only).", false);
+    if (run) { e.stopPropagation(); run(); }
+  }, true);
+
+  // 3D view follows telemetry instead of the built-in fake flight.
+  const simStep = step;
+  step = dt => {
+    if (!t) return;
+    dronePos = { x: home.x + t.e, y: t.alt + 0.9, z: home.z - t.n };
+    missionState = "LIVE_" + t.state;       // unknown to the sim's state machine
+    rotorsActive = t.armed;
+    podTargetDrop = t.pod_drop_m;
+    running = true; networkLost = false; tripleLost = true;   // stop sim failsafes
+    battery = Math.max(1, t.battery);
+    pushCrumb();
+    simStep(dt);
+    battery = t.battery; tripleLost = false; networkLost = !online; activeTarget = lastInspected = null;
+  };
+
+  const simUI = updateUI;
+  updateUI = () => {
+    if (!t) return;
+    simUI();
+    const state = online ? t.state : "STALE";
+    $("hud-state").textContent = state;
+    $("flight-phase").textContent = state;
+    $("hud-link").textContent = online ? "OK" : "LOST";
+    $("hud-pod").textContent = t.pod_drop_m > 0 ? `${t.pod_drop_m.toFixed(1)}m` : "STOWED";
+    $("flight-progress").textContent = t.waypoints ? `${Math.round(100 * t.waypoint / t.waypoints)}%` : "0%";
+    $("mv-total").textContent = t.detections.length;
+    $("btn-play").textContent = t.state === "PAUSED" ? "Resume" : "Pause";
+    $("f-name").textContent = "No live sensor feed";
+    $("f-note").textContent = "Detections appear after a pod scan";
+  };
+
+  const simPanels = drawPanels;
+  drawPanels = () => {
+    simPanels();
+    [rgbC, thC, uwbC].forEach(c => {
+      const x = c.getContext("2d");
+      x.fillStyle = "#050a14"; x.fillRect(0, 0, c.width, c.height);
+      x.fillStyle = "#94a3b8"; x.font = "10px monospace"; x.fillText("NO LIVE FEED", 8, c.height / 2);
+    });
+    $("uwb-status").textContent = "NO LIVE FEED";
+  };
+
+  const simDash = renderDashboard;
+  renderDashboard = () => {
+    Object.keys(dashData).forEach(k => delete dashData[k]);
+    if (t && online) {
+      if (t.connected) dashData["Hardware Monitor"] = dashData["Flight Controller"] = { live: true };
+      if (t.healthy) dashData["GPS Navigation"] = { live: true };
+      const n = t.detections.length;
+      dashData["Victim Register"] = { total_records: n, possible_candidates: n, high_priority_reviews: t.detections.filter(d => d.confidence_pct >= 75).length };
+      dashData["Dispatch Report"] = { total_dispatch_records: 0, priority_summary: { P1: 0, P2: n, P3: 0 } };
+      dashData["Emergency Manager"] = { emergency_management: { alert_level: t.battery <= 30 ? "HIGH" : n ? "MODERATE" : "NORMAL", system_status: t.state, communication_status: "LINK OK" } };
+    }
+    const was = simLaunchedOnce;
+    simLaunchedOnce = false;                 // skip the sim's own dashboard sync
+    simDash();
+    simLaunchedOnce = was;
+    $("load-note").textContent = online ? `LIVE: ${t.backend}${t.payload_simulated ? " (simulated payload)" : ""}` : "LINK LOST";
+  };
+
+  async function poll() {
+    try {
+      const r = await fetch("/api/state", { headers: { "X-Token": token }, signal: AbortSignal.timeout(2000) });
+      if (!r.ok) throw new Error(r.status === 401 ? "BAD TOKEN" : "SERVER ERROR");
+      t = await r.json();
+      online = true;
+      discovered = Object.fromEntries(t.detections.map(d => [d.id, {
+        id: d.id, label: "human_alive", temp_c: d.temp_c, priority: "P2", confidence_pct: d.confidence_pct,
+        rpm: d.rpm, depth_m: 0, pod_deployed: true, human_probability: "MEDIUM", dispatch_status: "NO_DISPATCH",
+        coords: { x: +(home.x + d.e).toFixed(1), y: 0.2, z: +(home.z - d.n).toFixed(1) } }]));
+      Object.values(discovered).forEach(d => addPin({ id: d.id, priority: d.priority, x: d.coords.x, z: d.coords.z, surfaceY: d.coords.y }));
+      t.events.filter(ev => ev.seq > lastSeq).forEach(ev => {
+        lastSeq = ev.seq;
+        log(`[DRONE] ${ev.text}`, ev.level === "info" ? "text-cyan-300" : "text-amber-300");
+      });
+      $("lk-status").textContent = `${t.backend} ${t.state} ${t.battery.toFixed(0)}%`;
+      $("lk-status").style.color = "#6ee7b7";
+    } catch (e) {
+      online = false;
+      $("lk-status").textContent = e.message === "BAD TOKEN" ? "BAD TOKEN - use the printed URL" : "LINK LOST";
+      $("lk-status").style.color = "#fca5a5";
+    }
+    setTimeout(poll, 200);
+  }
+  poll();
+})();

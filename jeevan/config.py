@@ -1,0 +1,31 @@
+"""Settings and safety limits. Check these for your drone and test site."""
+# ---- Safety limits: review these for your airframe and test site ----
+ALT_M = 12.0            # search height above home; must clear every obstacle
+MAX_RADIUS_M = 100.0    # geofence for waypoints
+MIN_TAKEOFF_BATT = 40
+RTH_BATT = 30
+RETURN_SPEED = 5.0      # m/s assumed for the trip home when working out the battery needed
+LAND_BATT = 15
+LINK_BUFFER_S = 3.0     # no contact this long -> keep searching, hold alerts
+LINK_CLIMB_S = 6.0      # -> climb to try to get the signal back
+LINK_CLIMB_M = 5.0
+CRITICAL_BATT = 5       # during GPS-less return: land where you are
+LINK_TIMEOUT_S = 10.0   # no dashboard contact for this long -> return home
+WP_REACHED_M = 1.5
+SCAN_MAX_MOVE_M = 0.3   # drone moves or leans more than this during a breathing scan -> result thrown away
+SCAN_MAX_TILT_DEG = 5.0
+SIM_SPEED = 9.0         # m/s, practice drone only (PX4 uses its own speed settings)
+SIM_WINCH_RATE = 3.0    # m/s, practice winch only
+WINCH_TIMEOUT_S = 5.0   # extra wait, on top of reel-in time, before RTH/landing goes ahead
+WINCH_RATE = 1.0        # m/s
+WINCH_MAX_M = 15.0      # tether length
+MAX_ALT_M = 30.0        # highest the drone may climb to get over an obstacle
+THERMAL_HFOV = 32.0     # degrees, Hadron thermal lens
+RGB_HFOV = 67.0         # degrees, Hadron visible lens
+BODY_TEMP = (24.0, 40.0)  # skin/clothing surface temperatures accepted as possibly human
+MIN_CONTRAST = 2.5      # degrees a body must differ from its surroundings
+FIRE_KEEP_OUT_M = 3.0    # no pod this close to anything over 60 C; set it from the pod's real heat rating
+SAME_PERSON_M = 0.8     # sightings closer than this are one target
+MAX_TILT_DEG = 35.0     # more lean than this while searching -> stop and hover
+MOTOR_IDLE_S = 10.0     # motors switch off if no takeoff follows
+PILOT_MODES = {"MANUAL", "ALTCTL", "POSCTL", "ACRO", "STABILIZED", "RATTITUDE"}
