@@ -1,0 +1,2962 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Jeevan Scan — Unified SAR Dashboard & 3D Simulator</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    .hidden { display: none !important; }
+    .flex { display: flex; }
+    .flex-col { flex-direction: column; }
+    .h-screen { height: 100vh; }
+    .overflow-hidden { overflow: hidden; }
+    .min-h-0 { min-height: 0; }
+    .overflow-auto { overflow: auto; }
+    .grid { display: grid; }
+    .items-center { align-items: center; }
+    .justify-between { justify-content: space-between; }
+    .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .font-semibold { font-weight: 600; }
+    .font-bold { font-weight: 700; }
+    .text-white { color: #fff; }
+    .gap-1\.5 { gap: 0.375rem; }
+    .gap-2 { gap: 0.5rem; }
+    .rounded { border-radius: 0.25rem; }
+    .bg-slate-950 { background: #020617; }
+    .bg-slate-900 { background: #0f172a; }
+    .bg-slate-800 { background: #1e293b; }
+    .border { border: 1px solid rgba(148,163,184,0.22); }
+    .border-slate-800 { border-color: #1e293b; }
+    .text-cyan-300 { color: #67e8f9; }
+    .text-emerald-300 { color: #6ee7b7; }
+    .text-amber-300 { color: #fcd34d; }
+    .text-red-300 { color: #fca5a5; }
+    .text-slate-200 { color: #e2e8f0; }
+    .text-slate-300 { color: #cbd5e1; }
+    .text-slate-400 { color: #94a3b8; }
+    .text-slate-500 { color: #64748b; }
+    html, body { margin: 0; height: 100vh; height: 100dvh; overflow: hidden !important; background: #050911; color: #e2e8f0; font-family: system-ui, -apple-system, sans-serif; }
+    #view-dashboard, #view-simulator { height: 100vh !important; height: 100dvh !important; max-height: 100dvh; overflow: hidden !important; }
+    /* Compact vertical tightening on shorter laptop screens so everything fits without page scrolling */
+    @media (max-height: 780px) {
+      #view-dashboard header, #view-simulator header { padding-top: 4px !important; padding-bottom: 4px !important; }
+      #view-dashboard main, #view-simulator main { padding: 6px !important; gap: 6px !important; }
+      #view-simulator .h-28 { height: 5.5rem !important; }
+      #view-simulator .h-36 { height: 6.75rem !important; }
+      #view-simulator .h-24 { height: 4.75rem !important; }
+      #view-simulator #viewport { min-height: 180px !important; }
+    }
+    @media (max-width: 1023px) {
+      html, body, #view-dashboard, #view-simulator { overflow-y: auto !important; height: auto !important; min-height: 100vh; max-height: none; }
+    }
+    .panel { background: rgba(11,17,28,0.96); border: 1px solid rgba(56,189,248,0.22); border-radius: 10px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .hud { background: rgba(5,9,17,0.84); border: 1px solid rgba(148,163,184,0.26); backdrop-filter: blur(6px); }
+    .btn { cursor: pointer; transition: filter .15s, transform .08s; }
+    .btn:hover { filter: brightness(1.16); }
+    .btn:active { transform: scale(0.98); }
+    .t-bar { width: 8px; background: linear-gradient(to top, #10072a, #4c1d95, #be185d, #f97316, #fde047, #fff); border-radius: 3px; }
+    .badge-ok { background: rgba(16,185,129,0.16); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.4); }
+    .badge-miss { background: rgba(100,116,139,0.18); color: #94a3b8; border: 1px solid rgba(100,116,139,0.3); }
+    .badge-warn { background: rgba(245,158,11,0.16); color: #fcd34d; border: 1px solid rgba(245,158,11,0.4); }
+    .badge-err { background: rgba(239,68,68,0.18); color: #fca5a5; border: 1px solid rgba(239,68,68,0.45); }
+    @keyframes solarPulse { 0%,100% { opacity: 1; } 50% { opacity: 0.45; } }
+    @keyframes dispatchPulse { 0%,100% { box-shadow: 0 0 0 0 rgba(16,185,129,0.55); } 50% { box-shadow: 0 0 0 6px rgba(16,185,129,0); } }
+    .solar-pulse { animation: solarPulse 1.3s ease-in-out infinite; }
+    .dispatch-pulse { animation: dispatchPulse 1.6s ease-in-out infinite; }
+    .stage-pill { transition: all 0.2s; }
+    #three-canvas, #map-canvas { touch-action: none; }
+  </style>
+</head>
+<body class="h-screen overflow-hidden flex flex-col">
+
+  <!-- ==================== VIEW 1: PROFESSIONAL DASHBOARD (12 MODULES, NO 3D/LIDAR MAPPING) ==================== -->
+  <div id="view-dashboard" class="h-screen overflow-hidden flex flex-col">
+    <header class="px-4 py-2 bg-slate-950 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <div class="flex items-center gap-2.5">
+        <div class="w-8 h-8 rounded bg-cyan-500/20 border border-cyan-400/60 flex items-center justify-center text-cyan-300 font-bold text-sm">J</div>
+        <div>
+          <h1 class="text-sm font-semibold text-white leading-none">JEEVAN-SCAN Professional Dashboard</h1>
+          <p class="text-[10.5px] text-slate-400 mt-0.5 leading-none">FLIR Hadron 640R • Novelda XeThru X4M200 • Onboard Nav: <span class="text-slate-300">Livox Mid-360 SLAM (headless)</span> • Mode: <span class="text-cyan-300 mono">SIMULATION_ONLY</span></p>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-1.5 text-xs">
+        <span id="sys-clock" class="mono text-[10.5px] text-slate-400 px-2 py-1 rounded bg-slate-900 border border-slate-800">--:--:--</span>
+        <label class="btn px-2.5 py-1.5 rounded bg-slate-800 text-slate-200 border border-slate-700 text-[11px]">
+          Load JSONs
+          <input id="file-input" type="file" accept=".json" multiple class="hidden" />
+        </label>
+        <button id="btn-sample" aria-label="Load Demo Data" class="btn px-2.5 py-1.5 rounded bg-slate-800 text-cyan-300 border border-slate-700 text-[11px]">Demo Data</button>
+        <button id="btn-clear-session" aria-label="Clear Saved Session" class="btn px-2.5 py-1.5 rounded bg-slate-900 text-slate-300 border border-slate-700 text-[11px]">Clear Session</button>
+        <button id="btn-export" aria-label="Export JSON Report" class="btn px-2.5 py-1.5 rounded bg-sky-700 text-white text-[11px]">Export Report</button>
+        <button id="btn-launch-sim" aria-label="Launch 3D Drone Simulator" class="btn px-3 py-1.5 rounded bg-emerald-600 text-white font-semibold text-[11px]">▶ Launch Drone Simulator</button>
+      </div>
+    </header>
+
+    <main class="flex-1 min-h-0 p-2.5 flex flex-col gap-2 max-w-[1920px] w-full mx-auto">
+      <section class="grid grid-cols-2 sm:grid-cols-4 gap-2 shrink-0">
+        <div class="panel px-3 py-2 flex items-center justify-between">
+          <div>
+            <div class="text-[10px] text-slate-400 mono">TOTAL MODULES</div>
+            <div id="kpi-total" class="text-xl font-bold text-white mono leading-tight">12</div>
+          </div>
+          <span class="text-[10px] px-2 py-0.5 rounded badge-ok mono">NO 3D MAP</span>
+        </div>
+        <div class="panel px-3 py-2 flex items-center justify-between">
+          <div>
+            <div class="text-[10px] text-slate-400 mono">AVAILABLE REPORTS</div>
+            <div id="kpi-avail" class="text-xl font-bold text-emerald-300 mono leading-tight">0</div>
+          </div>
+          <span id="kpi-pct" class="text-[10px] px-2 py-0.5 rounded bg-slate-900 text-slate-300 mono">0%</span>
+        </div>
+        <div class="panel px-3 py-2 flex items-center justify-between">
+          <div>
+            <div class="text-[10px] text-slate-400 mono">MISSING REPORTS</div>
+            <div id="kpi-miss" class="text-xl font-bold text-amber-300 mono leading-tight">12</div>
+          </div>
+          <span class="text-[10px] px-2 py-0.5 rounded badge-miss mono">PENDING</span>
+        </div>
+        <div class="panel px-3 py-2 flex items-center justify-between">
+          <div>
+            <div class="text-[10px] text-slate-400 mono">SIMULATOR LINK</div>
+            <div class="text-xs font-semibold text-cyan-300 mono">INTEGRATED • LIVE</div>
+          </div>
+          <span class="text-[10px] px-2 py-0.5 rounded badge-ok mono">READY</span>
+        </div>
+      </section>
+
+      <section class="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-2">
+        <div class="lg:col-span-5 panel p-2.5 flex flex-col min-h-0">
+          <div class="flex items-center justify-between mb-2 shrink-0">
+            <h2 class="text-xs font-semibold text-white">Module Monitoring (12 Reports)</h2>
+            <span id="load-note" class="text-[10px] mono text-slate-400">Live sync enabled</span>
+          </div>
+          <div id="module-grid" class="flex-1 min-h-0 overflow-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 pr-0.5"></div>
+        </div>
+
+        <div class="lg:col-span-7 flex flex-col gap-2 min-h-0">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2 flex-1 min-h-0">
+            <div class="panel p-2.5 flex flex-col min-h-0">
+              <div class="flex items-center justify-between mb-2 shrink-0">
+                <h2 class="text-xs font-semibold text-white">Sensor Monitoring</h2>
+                <span class="text-[9.5px] mono text-slate-400">5 ACTIVE CHANNELS</span>
+              </div>
+              <div id="sensor-list" class="flex-1 min-h-0 overflow-auto space-y-1.5"></div>
+            </div>
+
+            <div class="panel p-2.5 flex flex-col justify-between min-h-0">
+              <div>
+                <div class="flex items-center justify-between mb-2">
+                  <h2 class="text-xs font-semibold text-white">Emergency Management</h2>
+                  <span id="em-alert-badge" class="text-[10px] px-2 py-0.5 rounded badge-ok mono">STANDBY</span>
+                </div>
+                <div class="grid grid-cols-2 gap-1.5 text-[11px]">
+                  <div class="bg-slate-950 border border-slate-800 rounded p-2">
+                    <div class="text-[9px] text-slate-500 mono">ALERT LEVEL</div>
+                    <div id="em-level" class="font-semibold text-white mono mt-0.5">NORMAL</div>
+                  </div>
+                  <div class="bg-slate-950 border border-slate-800 rounded p-2">
+                    <div class="text-[9px] text-slate-500 mono">SYSTEM STATUS</div>
+                    <div id="em-sys" class="font-semibold text-cyan-300 mono mt-0.5">READY</div>
+                  </div>
+                  <div class="bg-slate-950 border border-slate-800 rounded p-2">
+                    <div class="text-[9px] text-slate-500 mono">COMMUNICATION</div>
+                    <div id="em-comm" class="font-semibold text-emerald-300 mono mt-0.5">LINK 98%</div>
+                  </div>
+                  <div class="bg-slate-950 border border-slate-800 rounded p-2">
+                    <div class="text-[9px] text-slate-500 mono">ALERT MODE</div>
+                    <div class="font-semibold text-amber-300 mono mt-0.5">SIMULATED_ONLY</div>
+                  </div>
+                </div>
+              </div>
+              <p class="text-[10px] text-slate-500 mt-1.5 mono">No real emergency services are contacted in simulation mode.</p>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2 flex-1 min-h-0">
+            <div class="panel p-2.5 flex flex-col justify-between min-h-0">
+              <div>
+                <div class="flex items-center justify-between mb-2">
+                  <h2 class="text-xs font-semibold text-white">Victim Register Summary</h2>
+                  <span id="vr-badge" class="text-[10px] px-2 py-0.5 rounded badge-miss mono">WAITING</span>
+                </div>
+                <div class="grid grid-cols-3 gap-1.5 text-center">
+                  <div class="bg-slate-950 border border-slate-800 rounded py-2 px-1">
+                    <div class="text-[8.5px] text-slate-500 mono">TOTAL</div>
+                    <div id="vr-total" class="text-lg font-bold text-white mono">0</div>
+                  </div>
+                  <div class="bg-slate-950 border border-slate-800 rounded py-2 px-1">
+                    <div class="text-[8.5px] text-slate-500 mono">CANDIDATES</div>
+                    <div id="vr-cand" class="text-lg font-bold text-cyan-300 mono">0</div>
+                  </div>
+                  <div class="bg-slate-950 border border-slate-800 rounded py-2 px-1">
+                    <div class="text-[8.5px] text-slate-500 mono">HIGH PRIO</div>
+                    <div id="vr-high" class="text-lg font-bold text-emerald-300 mono">0</div>
+                  </div>
+                </div>
+              </div>
+              <div class="mt-2 pt-1.5 border-t border-slate-800 flex justify-between items-center text-[10px] mono">
+                <span class="text-slate-400">Human Presence Confirmed</span>
+                <b class="text-amber-300">false</b>
+              </div>
+            </div>
+
+            <div class="panel p-2.5 flex flex-col justify-between min-h-0">
+              <div>
+                <div class="flex items-center justify-between mb-2">
+                  <h2 class="text-xs font-semibold text-white">Dispatch Summary</h2>
+                  <span id="dp-badge" class="text-[10px] px-2 py-0.5 rounded badge-miss mono">WAITING</span>
+                </div>
+                <div class="flex items-center justify-between bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 mb-1.5">
+                  <span class="text-[10px] text-slate-400 mono">TOTAL DISPATCH RECORDS</span>
+                  <b id="dp-total" class="text-base text-white mono">0</b>
+                </div>
+                <div class="grid grid-cols-3 gap-1.5 text-center text-[10px] mono">
+                  <div class="bg-slate-950 border border-slate-800 rounded py-1 text-red-300">P1: <b id="dp-p1">0</b></div>
+                  <div class="bg-slate-950 border border-slate-800 rounded py-1 text-sky-300">P2: <b id="dp-p2">0</b></div>
+                  <div class="bg-slate-950 border border-slate-800 rounded py-1 text-amber-300">P3: <b id="dp-p3">0</b></div>
+                </div>
+              </div>
+              <div class="mt-2 pt-1.5 border-t border-slate-800 flex justify-between items-center text-[10px] mono">
+                <span class="text-slate-400">Emergency Services Contacted</span>
+                <b class="text-amber-300">false</b>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <footer class="panel px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px] mono text-slate-400 shrink-0">
+        <span>MODULE 15 • MODE: <b class="text-cyan-300">SIMULATION_ONLY</b> • 12 Triage Modules (3D/LiDAR Mapping runs headless onboard)</span>
+        <span id="status-msg" class="text-slate-300">Click "▶ Launch Drone Simulator" to open directly in no-scroll mode with live data sync.</span>
+      </footer>
+    </main>
+  </div>
+
+  <!-- ==================== VIEW 2: 3D DRONE SIMULATOR & FLIGHT DECK (HIDDEN UNTIL LAUNCHED) ==================== -->
+  <div id="view-simulator" class="hidden h-screen overflow-hidden flex flex-col">
+    <!-- TOP BAR -->
+  <header class="px-3 py-1 bg-slate-950 border-b border-slate-800 flex flex-wrap items-center justify-between gap-1.5 shrink-0">
+    <div class="flex items-center gap-2">
+      <div class="w-7 h-7 rounded bg-cyan-500/20 border border-cyan-400/60 flex items-center justify-center text-cyan-300 font-bold text-sm">J</div>
+      <div>
+        <h1 class="text-sm font-semibold text-white leading-none">Jeevan Scan — Advanced SAR Simulator</h1>
+        <p class="text-[10.5px] text-slate-400 mt-0.5 leading-none">FLIR Hadron 640R • Livox Mid-360 • XeThru X4M200 (Detachable Vibration-Isolated Pod) • Top Solar Array</p>
+      </div>
+    </div>
+    <div class="flex flex-wrap items-center gap-1.5 text-xs">
+      <button id="btn-back-dash" aria-label="Return to Dashboard" class="btn px-2.5 py-1 rounded bg-slate-800 border border-cyan-500/40 text-cyan-300 font-semibold">← Dashboard</button>
+      <button id="btn-scn-plane" class="btn px-2.5 py-1 rounded bg-cyan-600 text-white font-medium">Plane Crash</button>
+      <button id="btn-scn-collapse" class="btn px-2.5 py-1 rounded bg-slate-800 text-slate-300">Building Collapse</button>
+      <button id="btn-play" class="btn px-2.5 py-1 rounded bg-emerald-600 text-white">Pause</button>
+      <button id="btn-speed" class="btn px-2 py-1 rounded bg-slate-800 text-slate-200 mono">1x</button>
+      <button id="btn-reset" class="btn px-2.5 py-1 rounded bg-slate-800 text-slate-200">Reset</button>
+      <button id="btn-net-loss" class="btn px-2.5 py-1 rounded bg-amber-600 text-white font-semibold">Net Loss</button>
+      <button id="btn-triple-loss" class="btn px-2.5 py-1 rounded bg-red-600 text-white font-semibold">Triple-Loss Protocol</button>
+    </div>
+  </header>
+
+  <!-- ALERT BANNER -->
+  <div id="alert-banner" class="hidden px-4 py-1.5 bg-red-950 border-b border-red-500/60 flex flex-wrap justify-between items-center text-xs text-red-100">
+    <span id="alert-text" class="font-semibold">FAILSAFE ACTIVE</span>
+    <div class="flex items-center gap-3 mono text-[11px]">
+      <span id="alert-timer">Disconnect: 0s</span>
+      <span id="alert-buf">Buffered: 0</span>
+      <button id="btn-restore" class="btn px-2 py-0.5 rounded bg-emerald-600 text-white font-sans">Restore</button>
+    </div>
+  </div>
+
+  <!-- AI MULTI-SENSOR FUSION PIPELINE BAR -->
+  <div class="px-3 py-1 bg-slate-950/90 border-b border-slate-800/80 flex flex-wrap items-center justify-between gap-2 text-[10px] mono shrink-0">
+    <div class="flex flex-wrap items-center gap-1" id="pipeline-bar">
+      <span id="pipe-scan" class="stage-pill px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-400/40">1. THERMAL SCAN</span>
+      <span class="text-slate-600">→</span>
+      <span id="pipe-lock" class="stage-pill px-2 py-0.5 rounded bg-slate-900 text-slate-500 border border-slate-800">2. HEAT LOCK</span>
+      <span class="text-slate-600">→</span>
+      <span id="pipe-deploy" class="stage-pill px-2 py-0.5 rounded bg-slate-900 text-slate-500 border border-slate-800">3. POD DEPLOY</span>
+      <span class="text-slate-600">→</span>
+      <span id="pipe-iso" class="stage-pill px-2 py-0.5 rounded bg-slate-900 text-slate-500 border border-slate-800">4. VIB-ISOLATED</span>
+      <span class="text-slate-600">→</span>
+      <span id="pipe-uwb" class="stage-pill px-2 py-0.5 rounded bg-slate-900 text-slate-500 border border-slate-800">5. UWB VITAL</span>
+      <span class="text-slate-600">→</span>
+      <span id="pipe-fusion" class="stage-pill px-2 py-0.5 rounded bg-slate-900 text-slate-500 border border-slate-800">6. AI FUSION</span>
+      <span class="text-slate-600">→</span>
+      <span id="pipe-dispatch" class="stage-pill px-2 py-0.5 rounded bg-slate-900 text-slate-500 border border-slate-800">7. DISPATCH</span>
+    </div>
+    <div class="flex items-center gap-3">
+      <span>POD: <b id="hud-pod" class="text-slate-300">STOWED</b></span>
+      <span>VIB: <b id="hud-vib" class="text-amber-300">0.68g</b></span>
+      <span>SNR: <b id="hud-snr" class="text-red-300">26%</b></span>
+    </div>
+  </div>
+
+  <!-- MAIN GRID -->
+  <main class="flex-1 min-h-0 p-2 grid grid-cols-1 lg:grid-cols-12 gap-2 max-w-[1920px] w-full mx-auto">
+
+    <!-- 3D VIEWPORT -->
+    <section class="lg:col-span-7 flex flex-col gap-2 min-h-0">
+      <div id="viewport" class="relative h-[320px] lg:h-auto lg:flex-1 min-h-[180px] rounded-lg overflow-hidden border border-cyan-500/25 bg-slate-950">
+        <canvas id="three-canvas" class="w-full h-full block"></canvas>
+
+        <!-- HUD TOP LEFT -->
+        <div class="absolute top-2.5 left-2.5 flex flex-wrap gap-1.5 text-[10.5px] mono pointer-events-none">
+          <div class="hud px-2 py-1 rounded">STATE: <b id="hud-state" class="text-cyan-300">SCAN</b></div>
+          <div class="hud px-2 py-1 rounded">ALT: <b id="hud-alt">11.0m</b></div>
+          <div class="hud px-2 py-1 rounded">ROTORS: <b id="hud-rotors" class="text-emerald-300">ON</b></div>
+          <div class="hud px-2 py-1 rounded">LINK: <b id="hud-link" class="text-emerald-300">98%</b></div>
+          <div class="hud px-2 py-1 rounded flex items-center gap-1">
+            BATT: <b id="hud-batt" class="text-emerald-300">96%</b>
+            <span id="solar-badge" class="hidden solar-pulse text-emerald-300 font-semibold" title="Top solar array trickle-charges battery on standby (slows drain in flight)">☀️⚡CHG</span>
+          </div>
+        </div>
+
+        <!-- HUD TOP RIGHT -->
+        <div class="absolute top-2.5 right-2.5 flex flex-col items-end gap-1">
+          <div class="flex gap-1 bg-slate-950/80 p-0.5 rounded border border-slate-700 text-[10.5px]">
+            <button id="vis-rgb" class="btn px-2 py-0.5 rounded bg-cyan-600 text-white font-medium">RGB</button>
+            <button id="vis-thermal" class="btn px-2 py-0.5 rounded text-orange-300">Thermal IR</button>
+            <button id="vis-xray" class="btn px-2 py-0.5 rounded text-sky-300">X-Ray Rubble</button>
+            <button id="vis-sat" class="btn px-2 py-0.5 rounded text-emerald-300">Satellite</button>
+          </div>
+          <div class="flex gap-1 text-[10.5px]">
+            <button id="cam-overview" class="btn hud px-2 py-0.5 rounded text-cyan-300">Overview</button>
+            <button id="cam-follow" class="btn hud px-2 py-0.5 rounded">Follow</button>
+            <button id="cam-pod" class="btn hud px-2 py-0.5 rounded text-sky-300">Pod Close-Up</button>
+            <button id="cam-top" class="btn hud px-2 py-0.5 rounded">Top</button>
+          </div>
+        </div>
+
+        <!-- SATELLITE OVERLAY (HD Mosaic + Live Target Boxes + Compass Rose) -->
+        <div id="sat-overlay" class="hidden absolute inset-0 pointer-events-none border-2 border-emerald-400/25">
+          <canvas id="sat-hud-canvas" class="absolute inset-0 w-full h-full block"></canvas>
+          <div id="sat-label" class="absolute bottom-11 left-2.5 hud px-2 py-0.5 rounded text-[10px] mono text-emerald-300">
+            HD ESRI SATELLITE (3×3) • 30.7333°N 79.0669°E
+          </div>
+          <div id="sat-compass" class="absolute bottom-16 right-2.5 w-14 h-14 rounded-full bg-slate-950/85 border border-slate-600/80 flex items-center justify-center shadow-lg">
+            <span class="absolute top-0.5 text-[7px] mono text-slate-400">N</span>
+            <span class="absolute bottom-0.5 text-[7px] mono text-slate-400">S</span>
+            <span class="absolute left-1 text-[7px] mono text-slate-400">W</span>
+            <span class="absolute right-1 text-[7px] mono text-slate-400">E</span>
+            <div class="text-center leading-none">
+              <div id="sat-hdg" class="text-[11px] font-bold mono text-amber-400">000°</div>
+              <div id="sat-cardinal" class="text-[8px] mono text-slate-200 mt-0.5">N</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3D THERMAL BAR -->
+        <div id="thermal-bar" class="hidden absolute right-2.5 bottom-16 hud px-1.5 py-2 rounded flex items-center gap-1.5 pointer-events-none">
+          <div class="flex flex-col justify-between h-24 text-[9px] mono text-right leading-none">
+            <span>180°C</span><span class="text-yellow-300">36°C</span><span class="text-purple-300">7°C</span>
+          </div>
+          <div class="t-bar h-24"></div>
+        </div>
+
+        <!-- LEGEND -->
+        <div class="absolute bottom-2.5 left-2.5 hud px-2 py-1 rounded flex flex-wrap gap-2.5 text-[10.5px] pointer-events-none">
+          <span><b class="text-red-400">●</b> P1 Alive</span>
+          <span><b class="text-sky-400">●</b> P2 Trapped</span>
+          <span><b class="text-amber-400">●</b> P3 Air-Checked</span>
+          <span>• Drag to orbit, scroll to zoom</span>
+        </div>
+
+        <!-- TRIPLE LOSS STATUS -->
+        <div class="absolute bottom-2.5 right-2.5 hud px-2 py-1 rounded text-[10px] mono pointer-events-none">
+          <div class="flex justify-between gap-2 mb-0.5"><span>TRIPLE-LOSS (AUTO ≤15%)</span><b id="nav-badge" class="text-emerald-300">GPS+IMU</b></div>
+          <div class="flex gap-1">
+            <span id="st-net" class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">1.NET BUF</span>
+            <span id="st-gps" class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">2.SLAM</span>
+            <span id="st-bat" class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">3.RTH</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- BOTTOM ROW: DUAL-CHANNEL UWB + LOG -->
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-2 shrink-0">
+        <div class="panel p-2 flex flex-col">
+          <div class="flex justify-between items-center mb-1">
+            <h2 class="text-xs font-semibold text-white">XeThru X4M200 — Dual-Channel Signal Isolation</h2>
+            <span id="uwb-status" class="mono text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300">AIRFRAME NOISY</span>
+          </div>
+          <div class="relative h-24 bg-slate-950 rounded border border-slate-800 overflow-hidden">
+            <canvas id="uwb-canvas" class="w-full h-full block"></canvas>
+            <div class="absolute top-1 left-2 mono text-[9px] flex gap-2 bg-slate-950/80 px-1 rounded">
+              <span class="text-amber-400">--- Drone Raw</span>
+              <span class="text-cyan-300">━━ Isolated Pod</span>
+            </div>
+            <div id="uwb-rpm" class="absolute top-1 right-2 mono text-[10px] bg-slate-950/80 px-1 rounded">BPM: --</div>
+            <div id="uwb-vib-cmp" class="absolute bottom-1 left-2 mono text-[9px] bg-slate-950/80 px-1 rounded text-slate-300">Airframe: 0.68g | Pod: --</div>
+          </div>
+        </div>
+        <div class="panel p-2 flex flex-col">
+          <div class="flex justify-between items-center mb-1">
+            <h2 class="text-xs font-semibold text-white">Mission Timeline Log</h2>
+            <div class="flex items-center gap-2">
+              <span id="dispatch-badge" class="hidden dispatch-pulse mono text-[9.5px] px-1.5 py-0.5 rounded bg-emerald-600 text-white font-semibold">RESCUE DISPATCHED</span>
+              <span id="pkt-sent" class="mono text-[10px] text-cyan-300">Sent: 0</span>
+            </div>
+          </div>
+          <div id="event-log" class="h-24 overflow-y-auto bg-slate-950 rounded border border-slate-800 p-1.5 mono text-[10px] space-y-0.5"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT DASHBOARD -->
+    <section class="lg:col-span-5 flex flex-col gap-2 min-h-0">
+      <!-- DUAL CAMERAS -->
+      <div class="panel p-2 shrink-0">
+        <div class="flex justify-between items-center mb-1.5">
+          <h2 class="text-xs font-semibold text-white">FLIR Hadron 640R — RGB + LWIR Thermal</h2>
+          <div class="flex gap-2 text-[10px]">
+            <label class="cursor-pointer"><input id="chk-fire" type="checkbox" checked /> Mask &gt;100°C</label>
+            <label class="cursor-pointer"><input id="chk-human" type="checkbox" checked /> 30–38°C</label>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div class="h-28 bg-slate-950 rounded border border-slate-700 overflow-hidden"><canvas id="rgb-canvas" class="w-full h-full block"></canvas></div>
+          <div class="h-28 bg-slate-950 rounded border border-slate-700 overflow-hidden"><canvas id="thermal-canvas" class="w-full h-full block"></canvas></div>
+        </div>
+      </div>
+
+      <!-- 3D LIDAR MAP + AI MULTI-SENSOR FUSION -->
+      <div class="panel p-2 shrink-0">
+        <div class="flex justify-between items-center mb-1.5">
+          <h2 class="text-xs font-semibold text-white">3D LiDAR Triage Map <span class="text-[10px] font-normal text-slate-400">(drag to spin)</span></h2>
+          <div class="mono text-[10px] flex gap-1.5">
+            <span class="text-red-300">P1:<b id="cnt-p1">0</b></span>
+            <span class="text-sky-300">P2:<b id="cnt-p2">0</b></span>
+            <span class="text-amber-300">P3:<b id="cnt-p3">0</b></span>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div class="h-36 bg-slate-950 rounded border border-slate-800 overflow-hidden"><canvas id="map-canvas" class="w-full h-full block cursor-grab"></canvas></div>
+          <div class="bg-slate-950 rounded border border-slate-800 p-2 flex flex-col justify-between text-[11px]">
+            <div>
+              <div class="flex justify-between text-[10px] text-slate-400"><span>AI MULTI-SENSOR FUSION</span><b id="f-prio">--</b></div>
+              <div id="f-name" class="text-xs font-semibold text-white my-0.5 leading-tight">Scanning...</div>
+              <div id="f-note" class="text-[9.5px] mono text-slate-400 mb-1">Awaiting thermal anomaly</div>
+              <div class="flex justify-between text-[9px] mono text-slate-400 mb-1.5 bg-slate-900/90 px-1.5 py-0.5 rounded">
+                <span>DEPTH: <b id="f-depth" class="text-sky-300">--</b></span>
+                <span>MODE: <b id="f-mode" class="text-cyan-300">AERIAL</b></span>
+              </div>
+              <div class="space-y-1 text-[10px]">
+                <div><div class="flex justify-between"><span>Thermal (Hadron)</span><span id="v-th">0/35</span></div><div class="h-1.5 bg-slate-800 rounded"><div id="b-th" class="h-full bg-orange-400 rounded" style="width:0%"></div></div></div>
+                <div><div class="flex justify-between"><span>RGB YOLO</span><span id="v-rgb">0/25</span></div><div class="h-1.5 bg-slate-800 rounded"><div id="b-rgb" class="h-full bg-emerald-400 rounded" style="width:0%"></div></div></div>
+                <div><div class="flex justify-between"><span>UWB Pod (Isolated)</span><span id="v-uwb">0/40</span></div><div class="h-1.5 bg-slate-800 rounded"><div id="b-uwb" class="h-full bg-cyan-400 rounded" style="width:0%"></div></div></div>
+              </div>
+            </div>
+            <div class="pt-1.5 border-t border-slate-800 flex justify-between items-center">
+              <span class="text-[10px] text-slate-400">HUMAN PROBABILITY</span>
+              <b id="f-total" class="mono text-base text-white">0%</b>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TABBED PANEL: MULTI-VICTIM / FLIGHT DECK / JSON -->
+      <div class="panel p-2 flex-1 min-h-0 flex flex-col">
+        <div class="flex flex-wrap items-center justify-between gap-1.5 mb-1.5 shrink-0">
+          <div class="flex gap-1 bg-slate-950/90 p-0.5 rounded border border-slate-800 text-[10px]">
+            <button id="tab-mv" class="btn px-2 py-0.5 rounded bg-cyan-600 text-white font-semibold">Multi-Victim</button>
+            <button id="tab-flight" class="btn px-2 py-0.5 rounded text-slate-300">Flight Deck</button>
+            <button id="tab-json" class="btn px-2 py-0.5 rounded text-slate-300">Edge AI JSON</button>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <span id="mv-engine-status" class="px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/30 text-cyan-300 text-[9px] mono">ENGINE: SCANNING</span>
+            <span id="flight-phase" class="hidden px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-400/30 text-cyan-300 text-[9px] mono">AUTO SEARCH</span>
+            <button id="btn-copy" class="hidden btn px-2 py-0.5 rounded bg-slate-800 text-[10px] text-cyan-300">Copy</button>
+          </div>
+        </div>
+
+        <!-- TAB 1: MULTI-VICTIM DETECTION MODULE -->
+        <section id="multi-victim-module" class="flex-1 min-h-0 flex flex-col">
+          <div class="grid grid-cols-4 gap-1.5 mb-1.5 shrink-0">
+            <div class="rounded bg-slate-950 border border-slate-800 px-2 py-1"><div class="text-[8.5px] text-slate-500 leading-tight">TARGETS</div><b id="mv-total" class="text-sm text-white mono">0</b></div>
+            <div class="rounded bg-slate-950 border border-slate-800 px-2 py-1"><div class="text-[8.5px] text-slate-500 leading-tight">CANDIDATES</div><b id="mv-candidates" class="text-sm text-cyan-300 mono">0</b></div>
+            <div class="rounded bg-slate-950 border border-slate-800 px-2 py-1"><div class="text-[8.5px] text-slate-500 leading-tight">HIGH CONF</div><b id="mv-high" class="text-sm text-emerald-300 mono">0</b></div>
+            <div class="rounded bg-slate-950 border border-slate-800 px-2 py-1"><div class="text-[8.5px] text-slate-500 leading-tight">HAZARDS</div><b id="mv-hazards" class="text-sm text-amber-300 mono">0</b></div>
+          </div>
+          <div class="flex-1 min-h-0 overflow-auto rounded border border-slate-800">
+            <table class="w-full text-left text-[10px]">
+              <thead class="bg-slate-950 text-slate-400 sticky top-0"><tr><th class="p-1.5">ID</th><th class="p-1.5">Target / Zone</th><th class="p-1.5">Fusion</th><th class="p-1.5">Conf</th><th class="p-1.5">Status</th></tr></thead>
+              <tbody id="mv-rows" class="divide-y divide-slate-800"><tr><td colspan="5" class="p-2.5 text-center text-slate-500">Waiting for simulated detections…</td></tr></tbody>
+            </table>
+          </div>
+          <p id="mv-summary" class="mt-1 text-[9.5px] text-slate-400 shrink-0 truncate">No candidate has been logged yet. The register updates as the mission inspects targets.</p>
+        </section>
+
+        <!-- TAB 2: INTEGRATED 3D RESCUE FLIGHT DECK -->
+        <section id="flight-deck" class="hidden flex-1 min-h-0 flex flex-col justify-between">
+          <div>
+            <div class="grid grid-cols-3 gap-1.5 mb-2">
+              <div class="rounded bg-slate-950 border border-slate-800 px-2 py-1.5"><div class="text-[8.5px] text-slate-500">ALTITUDE</div><b id="flight-alt" class="text-sm text-white mono">11.0 m</b></div>
+              <div class="rounded bg-slate-950 border border-slate-800 px-2 py-1.5"><div class="text-[8.5px] text-slate-500">BATTERY</div><b id="flight-batt" class="text-sm text-emerald-300 mono">96%</b></div>
+              <div class="rounded bg-slate-950 border border-slate-800 px-2 py-1.5"><div class="text-[8.5px] text-slate-500">MISSION</div><b id="flight-progress" class="text-sm text-cyan-300 mono">0%</b></div>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              <button id="btn-flight-start" class="btn px-3 py-1.5 rounded bg-emerald-600 text-white text-[11px] font-semibold">▶ Start SAR Flight</button>
+              <button id="btn-flight-follow" class="btn px-3 py-1.5 rounded bg-cyan-700 text-white text-[11px]">◎ Follow Drone</button>
+              <button id="btn-flight-rth" class="btn px-3 py-1.5 rounded bg-amber-600 text-white text-[11px]">⌂ Return to Base</button>
+            </div>
+          </div>
+          <p class="mt-2 text-[9px] text-slate-500">Controls affect only this browser-based 3D demo. They do not connect to or control a physical aircraft.</p>
+        </section>
+
+        <!-- TAB 3: JSON OUTPUT -->
+        <div id="json-panel" class="hidden flex-1 min-h-0 flex flex-col">
+          <pre id="json-out" class="flex-1 min-h-0 overflow-auto bg-slate-950 rounded border border-slate-800 p-2 mono text-[10px] text-cyan-200 m-0"></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+  </div>
+
+  <script>
+    let activeAppView = "dash";
+    const STORAGE_KEY = "jeevan_scan_unified_state_v1";
+    function escHtml(s) {
+      return String(s ?? "").replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    }
+    function saveState() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          scnKey, dashData,
+          discovered: typeof discovered === "object" ? discovered : {},
+          savedAt: new Date().toISOString()
+        }));
+      } catch (_) {}
+    }
+    function loadState() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && parsed.dashData && typeof parsed.dashData === "object") {
+          Object.assign(dashData, parsed.dashData);
+          return parsed;
+        }
+      } catch (_) {}
+      return null;
+    }
+
+    // Dashboard 12 modules (strictly NO 3D/LiDAR mapping)
+    const DASH_MODULES = [
+      { name: "Hardware Monitor",   file: "jeevan_scan_hardware_report.json" },
+      { name: "Flight Controller",  file: "jeevan_scan_flight_report.json" },
+      { name: "GPS Navigation",     file: "jeevan_scan_navigation_report.json" },
+      { name: "Thermal Detection",  file: "jeevan_scan_thermal_report.json" },
+      { name: "Radar Detection",    file: "jeevan_scan_radar_report.json" },
+      { name: "Sensor Pod",         file: "jeevan_scan_sensor_pod_report.json" },
+      { name: "Breathing Analysis", file: "jeevan_scan_breathing_report.json" },
+      { name: "Multi-Victim",       file: "jeevan_scan_multi_victim_report.json" },
+      { name: "AI Confidence",      file: "jeevan_scan_ai_report.json" },
+      { name: "Victim Register",    file: "jeevan_scan_victim_register.json" },
+      { name: "Dispatch Report",    file: "jeevan_scan_dispatch_report.json" },
+      { name: "Emergency Manager",  file: "jeevan_scan_emergency_report.json" }
+    ];
+    const DASH_SENSORS = ["Hardware Monitor", "Thermal Detection", "Radar Detection", "Sensor Pod", "Breathing Analysis"];
+    const dashData = {};
+    let simLaunchedOnce = false;
+
+    // --- Simulator Code (Unmodified Core Engine) ---
+    const SCENARIOS = {
+      plane: {
+        name: "Kozhikode Tabletop Runway Overrun (Coastal Tabletop Runway)", terrain: "Coastal Tabletop Runway",
+        sky: 0x0f1f2b, ground: 0x2a3b2e, home: { x: -16, z: 14 },
+        lat: 11.1368, lon: 75.9553, satZoom: 15,
+        esriUrl: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/15/15359/23295",
+        coords: "11.1368°N 75.9553°E",
+        ambientTempC: 27, coldBattMultiplier: 1.0, sunFactor: 0.55, rfAttenDbPerM: 6.2,
+        airspaceNote: "DGCA Digital Sky / Emergency BVLOS & Heli-Corridor Clearance Required",
+        waypoints: [{x:-16,z:14},{x:-9,z:5},{x:-6,z:-6},{x:2,z:-7},{x:10,z:0},{x:6,z:8},{x:-3,z:9},{x:-16,z:14}],
+        obstacles: [{x:-2,z:-3,w:11,h:3.2,d:3.4},{x:-1,z:2.5,w:3,h:1,d:9},{x:8,z:-10,w:10,h:9,d:8}],
+        targets: [
+          { id:"T-01", name:"Passenger #1 — Ejected (35.9°C)", x:-9, z:4.5, humanY:0.25, surfaceY:0.2, depthM:0.0, tempC:35.9, rgbVisible:true, hasBreathing:true, rpm:18, priority:"P1", label:"human_alive" },
+          { id:"T-02", name:"Passenger #2 — Near Wing (35.2°C)", x:-2.6, z:6.2, humanY:0.25, surfaceY:0.2, depthM:0.0, tempC:35.2, rgbVisible:true, hasBreathing:true, rpm:15, priority:"P1", label:"human_alive" },
+          { id:"T-03", name:"Jet Fuel / Engine Fire (176°C)", x:1.8, z:-1.6, humanY:0.9, surfaceY:1.8, depthM:0.0, tempC:176.5, rgbVisible:false, hasBreathing:false, rpm:0, priority:"P3", label:"fuel_fire" },
+          { id:"T-04", name:"Passenger #3 — Open Cabin (33.8°C)", x:-3.4, z:-4.1, humanY:0.45, surfaceY:2.9, depthM:-1.8, tempC:33.8, rgbVisible:false, hasBreathing:true, rpm:13, priority:"P2", label:"deep_breathing" },
+          { id:"T-05", name:"Passenger #4 — Tail Section (34.4°C)", x:3.4, z:-5.2, humanY:0.4, surfaceY:2.2, depthM:-1.4, tempC:34.4, rgbVisible:false, hasBreathing:true, rpm:12, priority:"P2", label:"deep_breathing" },
+          { id:"T-06", name:"Passenger #5 — Brush Line (35.5°C)", x:8.8, z:2.2, humanY:0.25, surfaceY:0.2, depthM:0.0, tempC:35.5, rgbVisible:true, hasBreathing:true, rpm:17, priority:"P1", label:"human_alive" },
+          { id:"T-07", name:"Sun-Heated Metal Debris (48°C)", x:6.2, z:6.8, humanY:0.35, surfaceY:0.7, depthM:0.0, tempC:48.2, rgbVisible:false, hasBreathing:false, rpm:0, priority:"P3", label:"normal_heat_debris" }
+        ]
+      },
+      collapse: {
+        name: "Building Collapse", sky: 0x0f1726, ground: 0x333942, home: { x: -16, z: 14 },
+        lat: 28.6139, lon: 77.2090, satZoom: 18,
+        esriUrl: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/17/54626/93416",
+        coords: "28.6139°N 77.2090°E",
+        ambientTempC: 29, coldBattMultiplier: 1.0, sunFactor: 0.45, rfAttenDbPerM: 9.0,
+        airspaceNote: "DGCA Urban Zone Authorization & Active Helipad Deconfliction Required",
+        waypoints: [{x:-16,z:14},{x:-11,z:4},{x:-9,z:-7},{x:2,z:-8},{x:10,z:-1},{x:9,z:8},{x:-1,z:9},{x:-16,z:14}],
+        obstacles: [{x:3,z:-6,w:7,h:4,d:6},{x:-6,z:-9,w:6,h:5,d:5},{x:11,z:-8,w:5,h:6,d:5}],
+        targets: [
+          { id:"T-01", name:"Surface Survivor (35.4°C)", x:-10, z:2, humanY:0.25, surfaceY:0.2, depthM:0.0, tempC:35.4, rgbVisible:true, hasBreathing:true, rpm:16, priority:"P1", label:"human_alive" },
+          { id:"T-02", name:"Buried Survivor Under Slab (26.2°C)", x:3, z:-6, humanY:0.3, surfaceY:3.2, depthM:-2.5, tempC:26.2, rgbVisible:false, hasBreathing:true, rpm:14, priority:"P2", label:"deep_breathing" },
+          { id:"T-03", name:"Electrical Fire (148°C)", x:12, z:5, humanY:1.1, surfaceY:2.2, depthM:0.0, tempC:148.0, rgbVisible:false, hasBreathing:false, rpm:0, priority:"P3", label:"fire_hazard" },
+          { id:"T-04", name:"Partially Trapped Survivor (34.1°C)", x:2, z:6, humanY:0.25, surfaceY:0.2, depthM:-0.6, tempC:34.1, rgbVisible:true, hasBreathing:true, rpm:18, priority:"P1", label:"human_alive" }
+        ]
+      }
+    };
+
+    // First-pass thermal gate (widened for cold Himalayan hypothermia risk).
+    // Final classification ALWAYS requires Stage-2 UWB respiration confirmation (XeThru X4M200).
+    function isHumanTempPlausible(tempC, modeKey = scnKey) {
+      const minC = modeKey === "plane" ? 18.0 : 22.0;
+      return tempC >= minC && tempC <= 40.0;
+    }
+
+    let scnKey = "plane", scenario = SCENARIOS.plane, visionMode = "rgb", camMode = "overview";
+    let running = true, simSpeed = 1, simTime = 0, missionState = "SCAN";
+    let dronePos = { x: -16, y: 11, z: 14 }, droneYaw = 0, wpIndex = 1, activeTarget = null, lastInspected = null, stateTimer = 0;
+    let rotorsActive = true, battery = 96, solarCharging = true, networkLost = false, gpsLost = false, lowBatt = false, tripleLost = false;
+    let disconnectElapsed = 0, buffered = 0, sent = 0, breadcrumbs = [], discovered = {};
+    let podDropDist = 0, podTargetDrop = 0, podVibG = 0.68, airframeVibG = 0.68, snrPct = 26, dispatchFlash = 0;
+    let orbit = { theta: 0.62, phi: 0.94, radius: 42, drag: false, lx: 0, ly: 0 };
+    let mapRot = { yaw: 0.68, pitch: 0.58, drag: false, lx: 0, ly: 0 };
+    let rubbleMats = [], humanMeshes = [], fires = [], pins = {}, groundMesh = null;
+    const satCache = {};
+
+    const $ = id => document.getElementById(id);
+    const uwbC = $("uwb-canvas"), rgbC = $("rgb-canvas"), thC = $("thermal-canvas"), mapC = $("map-canvas");
+    const satHudC = $("sat-hud-canvas");
+    const uwbX = uwbC.getContext("2d"), rgbX = rgbC.getContext("2d"), thX = thC.getContext("2d"), mapX = mapC.getContext("2d"), satHudX = satHudC.getContext("2d");
+
+    function log(msg, cls = "text-slate-300") {
+      const d = document.createElement("div");
+      d.className = cls; d.textContent = `[${simTime.toFixed(1).padStart(5,"0")}s] ${msg}`;
+      $("event-log").appendChild(d);
+      while ($("event-log").children.length > 40) $("event-log").removeChild($("event-log").firstChild);
+      $("event-log").scrollTop = $("event-log").scrollHeight;
+    }
+
+    function activateTripleLoss(reason) {
+      if (tripleLost) return;
+      tripleLost = networkLost = gpsLost = lowBatt = true;
+      disconnectElapsed = 46;
+      podTargetDrop = 0;
+      missionState = "SMART_RTH";
+      activeTarget = null;
+      $("alert-banner").classList.remove("hidden");
+      $("alert-text").textContent = `${reason}: Net Buffer • GPS→LiDAR SLAM • Low Batt SMART-RTH`;
+      $("btn-triple-loss").textContent = "Restore All";
+      log(`[${reason}] Net + GPS + Low Battery (≤15%) — pod stowed, returning home via LiDAR-SLAM!`, "text-red-300");
+    }
+
+    function latLonToTile(lat, lon, z) {
+      const n = Math.pow(2, z);
+      const x = Math.floor(((lon + 180) / 360) * n);
+      const r = (lat * Math.PI) / 180;
+      const y = Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n);
+      return { x, y };
+    }
+
+    function getTerrainKind(sc, key) {
+      if (key !== "plane") return "urban";
+      const t = String((sc && sc.terrain) || "").toLowerCase();
+      if (/runway|airport|apron|perimeter|suburban/.test(t)) return "runway";
+      if (/river|coast|seawall/.test(t)) return "water";
+      if (/forest|wetland|marsh|jungle|grassland/.test(t)) return "forest";
+      if (/desert|plains|countryside|tundra/.test(t)) return "desert";
+      return "mountain";
+    }
+
+    function drawProceduralSatFallback(ctx, size, key, sc) {
+      const kind = getTerrainKind(sc, key);
+      let seed = (sc && sc.envSeed) ? (sc.envSeed * 97 + 13) : (key === "plane" ? 1337 : 4242);
+      const rand = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+
+      if (kind === "runway") {
+        // Aerial airport / takeoff perimeter: grass fields, concrete apron, runway & taxiways
+        ctx.fillStyle = "#354a34";
+        ctx.fillRect(0, 0, size, size);
+        for (let i = 0; i < 40; i++) {
+          ctx.fillStyle = rand() > 0.5 ? "rgba(62,82,52,0.45)" : "rgba(44,60,40,0.4)";
+          ctx.fillRect(rand() * size, rand() * size, 60 + rand() * 140, 40 + rand() * 120);
+        }
+        // Concrete apron / terminal block
+        ctx.fillStyle = "#646b73";
+        ctx.fillRect(size * 0.16, size * 0.18, size * 0.68, size * 0.14);
+        ctx.fillStyle = "#4b5563";
+        ctx.fillRect(size * 0.28, size * 0.12, size * 0.22, size * 0.08);
+        // Main asphalt runway strip + centerline dashes + zebra bars
+        const ry = size * 0.44, rh = size * 0.10;
+        ctx.fillStyle = "#262b33";
+        ctx.fillRect(0, ry, size, rh);
+        ctx.fillStyle = "#e2e8f0";
+        for (let x = 24; x < size - 24; x += 56) ctx.fillRect(x, ry + rh * 0.47, 30, rh * 0.06);
+        for (const bx of [18, size - 54]) {
+          for (let y = ry + 10; y < ry + rh - 10; y += 16) ctx.fillRect(bx, y, 36, 7);
+        }
+        // Parallel taxiway
+        ctx.fillStyle = "#333a45";
+        ctx.fillRect(size * 0.08, ry - 48, size * 0.84, 22);
+      } else if (kind === "water") {
+        // Aerial coastline / river shoreline: open blue-slate water + shore embankment
+        ctx.fillStyle = "#0e3b5c";
+        ctx.fillRect(0, 0, size, size * 0.48);
+        ctx.fillStyle = "#3b4349";
+        ctx.fillRect(0, size * 0.48, size, size * 0.52);
+        ctx.fillStyle = "rgba(186,230,253,0.22)";
+        for (let i = 0; i < 45; i++) ctx.fillRect(rand() * size, rand() * size * 0.46, 30 + rand() * 80, 2);
+        ctx.fillStyle = "#525b66";
+        ctx.fillRect(0, size * 0.45, size, size * 0.05);
+      } else if (kind === "forest") {
+        // Aerial dense jungle / forest canopy + marsh pools
+        ctx.fillStyle = "#1d3824";
+        ctx.fillRect(0, 0, size, size);
+        for (let i = 0; i < 220; i++) {
+          ctx.fillStyle = rand() > 0.5 ? "rgba(38,76,46,0.65)" : "rgba(22,52,32,0.6)";
+          ctx.beginPath();
+          ctx.arc(rand() * size, rand() * size, 14 + rand() * 34, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        for (let i = 0; i < 5; i++) {
+          ctx.fillStyle = "rgba(20,58,64,0.7)";
+          ctx.beginPath();
+          ctx.ellipse(rand() * size, rand() * size, 28 + rand() * 50, 16 + rand() * 32, rand() * Math.PI, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (kind === "desert") {
+        // Aerial arid plains / desert / open fields
+        const isTundra = sc && /tundra/i.test(sc.terrain || "");
+        ctx.fillStyle = isTundra ? "#6a7682" : "#7c684a";
+        ctx.fillRect(0, 0, size, size);
+        for (let i = 0; i < 80; i++) {
+          ctx.fillStyle = isTundra
+            ? (rand() > 0.5 ? "rgba(148,163,184,0.22)" : "rgba(71,85,105,0.22)")
+            : (rand() > 0.5 ? "rgba(160,132,92,0.24)" : "rgba(92,74,50,0.24)");
+          ctx.beginPath();
+          ctx.ellipse(rand() * size, rand() * size, 30 + rand() * 110, 14 + rand() * 44, rand() * Math.PI, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (kind === "mountain") {
+        // Alpine ridges & rocky strata
+        ctx.fillStyle = "#29352c";
+        ctx.fillRect(0, 0, size, size);
+        for (let i = 0; i < 60; i++) {
+          ctx.fillStyle = rand() > 0.5 ? "rgba(71,85,105,0.22)" : "rgba(30,45,34,0.32)";
+          ctx.beginPath();
+          ctx.ellipse(rand() * size, rand() * size, 24 + rand() * 90, 12 + rand() * 40, rand() * Math.PI, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.strokeStyle = "rgba(148,163,184,0.12)"; ctx.lineWidth = 1.2;
+        for (let i = 0; i < 24; i++) {
+          ctx.beginPath();
+          const cx = rand() * size, cy = rand() * size, rx = 30 + rand() * 110;
+          ctx.ellipse(cx, cy, rx, rx * 0.55, rand() * Math.PI, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      } else {
+        // Dense aerial urban blocks & roads
+        ctx.fillStyle = "#3a3e45";
+        ctx.fillRect(0, 0, size, size);
+        ctx.strokeStyle = "rgba(25,28,34,0.85)"; ctx.lineWidth = 14;
+        for (let p = 64; p < size; p += 160) {
+          ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, size); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(size, p); ctx.stroke();
+        }
+        for (let i = 0; i < 220; i++) {
+          const w = 18 + rand() * 44, h = 18 + rand() * 44;
+          const x = rand() * (size - w), y = rand() * (size - h);
+          const shade = 110 + Math.floor(rand() * 75);
+          ctx.fillStyle = `rgb(${shade},${shade - 4},${shade - 10})`;
+          ctx.fillRect(x, y, w, h);
+          ctx.strokeStyle = "rgba(15,23,42,0.5)"; ctx.lineWidth = 1;
+          ctx.strokeRect(x, y, w, h);
+        }
+      }
+    }
+
+    function getSatTexture(key) {
+      const sc = (key === scnKey && typeof scenario === "object" && scenario && scenario.lat != null) ? scenario : SCENARIOS[key];
+      const cacheKey = `${key}_${sc.lat}_${sc.lon}_${sc.satZoom}`;
+      if (satCache[cacheKey]) return satCache[cacheKey];
+      const GRID = 4, TILE = 256, SIZE = GRID * TILE; // Sharp 1024×1024 stitched mosaic
+      const c = document.createElement("canvas"); c.width = c.height = SIZE;
+      const ctx = c.getContext("2d");
+      drawProceduralSatFallback(ctx, SIZE, key, sc);
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.anisotropy = Math.min(16, (renderer && renderer.capabilities && renderer.capabilities.getMaxAnisotropy) ? renderer.capabilities.getMaxAnisotropy() : 4);
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      satCache[cacheKey] = tex;
+
+      const toPx = (wx, wz) => [((wx + 120) / 240) * SIZE, ((wz + 120) / 240) * SIZE];
+      const addOverlay = () => {
+        ctx.save();
+        ctx.globalCompositeOperation = "multiply";
+        sc.targets.filter(t => t.tempC > 100).forEach(t => {
+          const [fx, fy] = toPx(t.x, t.z);
+          const g = ctx.createRadialGradient(fx, fy, 6, fx, fy, 64);
+          g.addColorStop(0, "rgba(42,24,14,0.8)"); g.addColorStop(1, "rgba(255,255,255,0)");
+          ctx.fillStyle = g; ctx.beginPath(); ctx.arc(fx, fy, 64, 0, Math.PI * 2); ctx.fill();
+        });
+        ctx.restore();
+        const [hx, hy] = toPx(sc.home.x, sc.home.z);
+        ctx.strokeStyle = "rgba(34,211,238,0.9)"; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(hx, hy, 42, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = "rgba(34,211,238,0.9)"; ctx.font = "bold 18px monospace";
+        ctx.fillText("BASE", hx - 22, hy + 6);
+        ctx.strokeStyle = "rgba(255,255,255,0.11)"; ctx.lineWidth = 1;
+        for (let m = -20; m <= 20; m += 10) {
+          const [gx, gy] = toPx(m, m);
+          ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, SIZE); ctx.moveTo(0, gy); ctx.lineTo(SIZE, gy); ctx.stroke();
+        }
+        tex.needsUpdate = true;
+      };
+
+      const z = sc.satZoom || 15;
+      const center = latLonToTile(sc.lat, sc.lon, z);
+      const centerTileUrl = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${center.y}/${center.x}`;
+      const startX = center.x - Math.floor(GRID / 2);
+      const startY = center.y - Math.floor(GRID / 2);
+      let remaining = GRID * GRID;
+      const done = () => { remaining--; if (remaining <= 0) addOverlay(); };
+
+      for (let gx = 0; gx < GRID; gx++) {
+        for (let gy = 0; gy < GRID; gy++) {
+          const tx = startX + gx, ty = startY + gy;
+          const url = `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${ty}/${tx}`;
+          const img = new Image(); img.crossOrigin = "anonymous";
+          img.onload = () => {
+            ctx.drawImage(img, gx * TILE, gy * TILE, TILE, TILE);
+            tex.needsUpdate = true;
+            done();
+          };
+          img.onerror = () => {
+            // Fallback to verified single tile quadrant so no blank squares appear
+            const fb = new Image(); fb.crossOrigin = "anonymous";
+            fb.onload = () => { ctx.drawImage(fb, gx * TILE, gy * TILE, TILE, TILE); tex.needsUpdate = true; done(); };
+            fb.onerror = done;
+            fb.src = centerTileUrl;
+          };
+          img.src = url;
+        }
+      }
+      return tex;
+    }
+
+    // THREE.JS SETUP (Guarded so WebGL/CDN issues never break the Dashboard)
+    const vp = $("viewport"), tCanvas = $("three-canvas");
+    let renderer = null, simReady = false, simError = null;
+    try {
+      if (typeof THREE === "undefined") throw new Error("Three.js CDN failed to load (check internet or firewall).");
+      renderer = new THREE.WebGLRenderer({ canvas: tCanvas, antialias: true, powerPreference: "default" });
+    } catch (e) {
+      simError = e.message || String(e);
+      console.error("Jeevan Scan WebGL init error:", e);
+    }
+    if (!renderer) {
+      // Minimal stub so scene construction never crashes the rest of the UI
+      const warn = document.createElement("div");
+      warn.style.cssText = "position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;background:#070d18;color:#fca5a5;z-index:20;font-family:ui-monospace,monospace;font-size:12px;";
+      warn.innerHTML = '<div><div style="font-size:15px;font-weight:700;margin-bottom:6px;">3D WebGL Unavailable</div><div style="color:#cbd5e1;max-width:420px;">' + simError + '<br><br>Ensure WebGL / Hardware Acceleration is enabled and CDN scripts can load (VS Code Live Server recommended). Telemetry, UWB, Triage Map, JSON & Dashboard remain active.</div></div>';
+      vp.appendChild(warn);
+    }
+    if (renderer) {
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.shadowMap.enabled = true;
+      simReady = true;
+    }
+    const scene = typeof THREE !== "undefined" ? new THREE.Scene() : null;
+    if (typeof THREE === "undefined") {
+      // Wire Dashboard immediately and exit simulator init cleanly
+      function dashStatusOfEarly(name) { return dashData[name] != null ? "AVAILABLE" : "NOT AVAILABLE"; }
+      function renderDashEarly() {
+        const total = DASH_MODULES.length, avail = DASH_MODULES.filter(m => dashData[m.name] != null).length;
+        $("kpi-total").textContent = total; $("kpi-avail").textContent = avail;
+        $("kpi-miss").textContent = total - avail; $("kpi-pct").textContent = `${Math.round((avail / total) * 100)}%`;
+        $("module-grid").innerHTML = DASH_MODULES.map(m => {
+          const ok = dashData[m.name] != null;
+          return `<div class="bg-slate-950 border border-slate-800 rounded px-2.5 py-2 flex items-center justify-between gap-2"><div class="min-w-0"><div class="text-[11px] font-medium text-slate-200 truncate">${m.name}</div><div class="text-[8.5px] text-slate-500 mono truncate">${m.file}</div></div><span class="shrink-0 text-[9px] px-1.5 py-0.5 rounded mono ${ok ? "badge-ok" : "badge-miss"}">${ok ? "OK" : "N/A"}</span></div>`;
+        }).join("");
+        $("sensor-list").innerHTML = DASH_SENSORS.map(s => {
+          const ok = dashData[s] != null;
+          return `<div class="bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 flex items-center justify-between text-[11px]"><span class="text-slate-200">${escHtml(s)}</span><span class="text-[9.5px] px-2 py-0.5 rounded mono ${ok ? "badge-ok" : "badge-miss"}">${dashStatusOfEarly(s)}</span></div>`;
+        }).join("");
+      }
+      setInterval(() => {
+        const now = new Date();
+        $("sys-clock").textContent = now.toLocaleDateString("en-IN") + " " + now.toLocaleTimeString("en-IN", { hour12: false });
+      }, 1000);
+      $("btn-launch-sim").onclick = () => { $("view-dashboard").classList.add("hidden"); $("view-simulator").classList.remove("hidden"); };
+      $("btn-back-dash").onclick = () => { $("view-simulator").classList.add("hidden"); $("view-dashboard").classList.remove("hidden"); };
+      $("btn-sample").onclick = () => {
+        DASH_MODULES.forEach(m => { dashData[m.name] = { status: "OK", simulated: true }; });
+        $("load-note").textContent = "OFFLINE • 3D SIMULATOR UNAVAILABLE";
+        $("load-note").className = "text-[10px] px-2 py-0.5 rounded mono badge-warn";
+        $("status-msg").textContent = "Demo JSON data loaded, but Three.js CDN is offline so 3D simulator cannot render.";
+        saveState();
+        renderDashEarly();
+      };
+      if ($("btn-clear-session")) {
+        $("btn-clear-session").onclick = () => {
+          try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+          Object.keys(dashData).forEach(k => delete dashData[k]);
+          $("load-note").textContent = "Session cleared";
+          $("load-note").className = "text-[10px] px-2 py-0.5 rounded mono badge-miss";
+          $("status-msg").textContent = "Saved session cleared (offline mode).";
+          renderDashEarly();
+        };
+      }
+      $("btn-export").onclick = () => {
+        const report = { system: "JEEVAN-SCAN", module: "PROFESSIONAL_DASHBOARD", mode: "SIMULATION_ONLY", generated_at: new Date().toISOString(), total_modules: DASH_MODULES.length, available_reports: DASH_MODULES.filter(m => dashData[m.name] != null).length, module_status: Object.fromEntries(DASH_MODULES.map(m => [m.name, dashStatusOfEarly(m.name)])) };
+        const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
+        const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "jeevan_scan_dashboard_report.json"; a.click(); URL.revokeObjectURL(a.href);
+      };
+      renderDashEarly();
+      throw new Error("THREE not loaded — Dashboard booted in offline fallback mode.");
+    }
+    scene.fog = new THREE.FogExp2(0x0b1524, 0.0046);
+    const camera = new THREE.PerspectiveCamera(48, 1.6, 0.1, 600);
+    scene.add(new THREE.AmbientLight(0xdbeafe, 0.72));
+    const sun = new THREE.DirectionalLight(0xfff7ed, 1.05);
+    sun.position.set(22, 36, 20); sun.castShadow = true; scene.add(sun);
+
+    const world = new THREE.Group(), pinGroup = new THREE.Group();
+    scene.add(world); scene.add(pinGroup);
+
+    const MAX_C = 500, cPos = new Float32Array(MAX_C * 3);
+    const cGeo = new THREE.BufferGeometry(); cGeo.setAttribute("position", new THREE.BufferAttribute(cPos, 3));
+    cGeo.setDrawRange(0, 0);
+    scene.add(new THREE.Line(cGeo, new THREE.LineBasicMaterial({ color: 0x38bdf8 })));
+
+    // DRONE MESH (Hadron 640R + Livox Mid-360 + Top Solar Panel + Motorized Winch)
+    const drone = new THREE.Group(), rotors = [];
+    const fm = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.65, roughness: 0.32 });
+    const bronze = new THREE.MeshStandardMaterial({ color: 0x92400e, metalness: 0.8, roughness: 0.3 });
+    drone.add(new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.42, 2.05), fm));
+
+    // Top-mounted photovoltaic solar panel array
+    const solarCanvas = document.createElement("canvas");
+    solarCanvas.width = 128; solarCanvas.height = 128;
+    const sCtx = solarCanvas.getContext("2d");
+    sCtx.fillStyle = "#0b2545"; sCtx.fillRect(0, 0, 128, 128);
+    sCtx.strokeStyle = "#7dd3fc"; sCtx.lineWidth = 2;
+    for (let i = 0; i <= 128; i += 32) {
+      sCtx.beginPath(); sCtx.moveTo(i, 0); sCtx.lineTo(i, 128); sCtx.stroke();
+      sCtx.beginPath(); sCtx.moveTo(0, i); sCtx.lineTo(128, i); sCtx.stroke();
+    }
+    const solarMat = new THREE.MeshStandardMaterial({
+      map: new THREE.CanvasTexture(solarCanvas),
+      metalness: 0.75, roughness: 0.25,
+      emissive: 0x10b981, emissiveIntensity: 0.22
+    });
+    const solarPanel = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.05, 1.58), solarMat);
+    solarPanel.position.set(0, 0.24, 0.12);
+    drone.add(solarPanel);
+
+    // Arms, rotors, nav LEDs
+    [[-1.35,-1.25,0x22c55e],[1.35,-1.25,0xef4444],[-1.35,1.25,0x22c55e],[1.35,1.25,0xef4444]].forEach(([ax,az,ledCol]) => {
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.14,0.12,1.88), fm);
+      arm.position.set(ax*0.55,0.05,az*0.55); arm.rotation.y = Math.atan2(ax,az); drone.add(arm);
+      const blade = new THREE.Mesh(new THREE.BoxGeometry(1.6,0.03,0.14), new THREE.MeshStandardMaterial({ color: 0x94a3b8 }));
+      blade.position.set(ax,0.34,az); drone.add(blade); rotors.push(blade);
+      const led = new THREE.Mesh(new THREE.BoxGeometry(0.12,0.08,0.12), new THREE.MeshBasicMaterial({ color: ledCol }));
+      led.position.set(ax*0.95,-0.02,az*0.95); drone.add(led);
+    });
+    // Landing skids
+    [-0.82,0.82].forEach(sx => {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.08,0.08,1.95), fm);
+      rail.position.set(sx,-0.82,0); drone.add(rail);
+      [-0.5,0.5].forEach(sz => { const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08,0.72,0.08), fm); leg.position.set(sx,-0.48,sz); drone.add(leg); });
+    });
+    // Livox Mid-360 LiDAR
+    const lidar = new THREE.Mesh(new THREE.SphereGeometry(0.28,16,12), new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0284c7, emissiveIntensity: 0.55 }));
+    lidar.position.set(0,0.42,-0.54); drone.add(lidar);
+    // FLIR Hadron 640R front gimbal
+    const camG = new THREE.Mesh(new THREE.BoxGeometry(0.46,0.32,0.36), new THREE.MeshStandardMaterial({ color: 0xf97316 }));
+    camG.position.set(0,-0.32,-0.92); drone.add(camG);
+    // Winch housing underneath belly
+    const winchDrum = new THREE.Mesh(new THREE.CylinderGeometry(0.22,0.22,0.36,12), bronze);
+    winchDrum.rotation.z = Math.PI/2; winchDrum.position.set(0,-0.25,0.15); drone.add(winchDrum);
+
+    // Wide aerial thermal scanner cone (from drone)
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(4.2,10,20,1,true), new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.14, side: THREE.DoubleSide, depthWrite: false }));
+    cone.position.set(0,-5.1,0); drone.add(cone);
+    scene.add(drone);
+
+    // DETACHABLE VIBRATION-ISOLATED SENSOR POD (XeThru X4M200 + IMU + Pneumatic Dampers)
+    const podGroup = new THREE.Group();
+    const podFrame = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.14, 0.66), fm);
+    podFrame.position.y = 0.28; podGroup.add(podFrame);
+    // 4 corner pneumatic/rubber vibration dampers
+    [[-0.26,-0.26],[0.26,-0.26],[-0.26,0.26],[0.26,0.26]].forEach(([dx,dz]) => {
+      const damper = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.24, 10), bronze);
+      damper.position.set(dx, 0.14, dz); podGroup.add(damper);
+    });
+    // Gimbal U-yoke
+    const podYoke = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.08, 0.58), fm);
+    podYoke.position.y = 0.0; podGroup.add(podYoke);
+    // IMU status LED on pod
+    const podLed = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.06, 0.12), new THREE.MeshBasicMaterial({ color: 0x22d3ee }));
+    podLed.position.set(0, 0.08, -0.26); podGroup.add(podLed);
+    // Translucent XeThru X4M200 breathing radar dome (matches video visual concept)
+    const podDome = new THREE.Mesh(
+      new THREE.SphereGeometry(0.24, 18, 14),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, emissive: 0x0ea5e9, emissiveIntensity: 0.35, roughness: 0.2, metalness: 0.1 })
+    );
+    podDome.position.set(0, -0.2, 0); podGroup.add(podDome);
+    // Focused downward scan cone emitted by detached pod
+    const podCone = new THREE.Mesh(
+      new THREE.ConeGeometry(1.35, 2.2, 18, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false })
+    );
+    podCone.position.set(0, -1.25, 0); podCone.visible = false; podGroup.add(podCone);
+    scene.add(podGroup);
+
+    // Motorized tether cable linking drone belly winch to detached pod
+    const tetherGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+    const tetherLine = new THREE.Line(tetherGeo, new THREE.LineBasicMaterial({ color: 0x94a3b8 }));
+    scene.add(tetherLine);
+
+    // UWB pulsing rings (emanate from detached pod)
+    const uwbRings = [0,1,2].map(() => {
+      const r = new THREE.Mesh(new THREE.RingGeometry(0.35,0.52,28), new THREE.MeshBasicMaterial({ color: 0x22d3ee, side: THREE.DoubleSide, transparent: true, opacity: 0 }));
+      r.rotation.x = -Math.PI/2; r.visible = false; scene.add(r); return r;
+    });
+
+    function regMat(m) { rubbleMats.push({ m, c: m.color.getHex(), op: m.opacity ?? 1, map: m.map || null, vc: Boolean(m.vertexColors) }); return m; }
+
+    function addHuman(t) {
+      const g = new THREE.Group();
+      const hm = new THREE.MeshStandardMaterial({ color: 0xd6b19a });
+      const tm = new THREE.MeshStandardMaterial({ color: 0x2563eb });
+      const lm = new THREE.MeshStandardMaterial({ color: 0x334155 });
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.55,0.28,0.82), tm); torso.position.y = 0.16; g.add(torso);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.2,12,12), hm); head.position.set(0,0.2,-0.56); g.add(head);
+      [-0.4,0.4].forEach(x => { const a = new THREE.Mesh(new THREE.CylinderGeometry(0.08,0.07,0.65,8), tm); a.rotation.set(Math.PI/2,0,x*0.9); a.position.set(x,0.14,-0.08); g.add(a); });
+      [-0.18,0.18].forEach(x => { const l = new THREE.Mesh(new THREE.CylinderGeometry(0.09,0.08,0.8,8), lm); l.rotation.set(Math.PI/2,0,x*0.6); l.position.set(x,0.13,0.75); g.add(l); });
+      const aura = new THREE.Mesh(new THREE.CircleGeometry(1.15,24), new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false }));
+      aura.rotation.x = -Math.PI/2; aura.position.set(0,0.04,0.1); g.add(aura);
+      g.position.set(t.x, t.humanY, t.z); world.add(g);
+      humanMeshes.push({ g, hm, tm, lm, aura, t });
+    }
+
+    function addFire(x, y, z) {
+      const fg = new THREE.Group(); fg.position.set(x, y, z);
+      const core = new THREE.Mesh(new THREE.ConeGeometry(0.75,1.8,12), new THREE.MeshBasicMaterial({ color: 0xfef08a, transparent: true, opacity: 0.9 })); core.position.y = 0.75; fg.add(core);
+      const outer = new THREE.Mesh(new THREE.ConeGeometry(1.2,2.6,12), new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.65 })); outer.position.y = 0.95; fg.add(outer);
+      const smoke = [0,1,2,3,4,5].map(i => { const s = new THREE.Mesh(new THREE.DodecahedronGeometry(0.5,0), new THREE.MeshBasicMaterial({ color: 0x334155, transparent: true, opacity: 0.35 })); s.userData = { p: i/6 }; fg.add(s); return s; });
+      world.add(fg); fires.push({ core, outer, smoke });
+    }
+
+    function disposeGroup(grp) {
+      const cachedTextures = new Set(Object.values(satCache || {}));
+      while (grp.children.length > 0) {
+        const obj = grp.children[grp.children.length - 1];
+        const _prevLen = grp.children.length;
+        if (typeof grp.remove === 'function') grp.remove(obj);
+        if (grp.children.length === _prevLen) grp.children.pop();
+        if (obj.traverse) {
+          obj.traverse(child => {
+            if (child.geometry && typeof child.geometry.dispose === "function") child.geometry.dispose();
+            const mats = Array.isArray(child.material) ? child.material : (child.material ? [child.material] : []);
+            mats.forEach(mat => {
+              if (!mat) return;
+              if (mat.map && !cachedTextures.has(mat.map) && typeof mat.map.dispose === "function") mat.map.dispose();
+              if (typeof mat.dispose === "function") mat.dispose();
+            });
+          });
+        }
+      }
+    }
+
+    function buildWorld() {
+      disposeGroup(world); disposeGroup(pinGroup); rubbleMats = []; humanMeshes = []; fires = []; pins = {};
+      groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(240,240), regMat(new THREE.MeshStandardMaterial({ color: scenario.ground, roughness: 0.96 })));
+      groundMesh.rotation.x = -Math.PI/2; groundMesh.receiveShadow = true; world.add(groundMesh);
+      const grid = new THREE.GridHelper(220,44,0x1e3a5f,0x162436);
+      grid.position.y = 0.02; world.add(grid);
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(2.1,2.3,0.16,24), new THREE.MeshStandardMaterial({ color: 0x0f172a, emissive: 0x0ea5e9, emissiveIntensity: 0.3 }));
+      pad.position.set(scenario.home.x,0.08,scenario.home.z); world.add(pad);
+
+      // --- Compact SAR Launch Base Camp beside Home Pad ---
+      const campG = new THREE.Group();
+      campG.position.set(scenario.home.x - 4.4, 0, scenario.home.z + 1.2);
+      campG.rotation.y = 0.42;
+
+      const tentRoofM = regMat(new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.85 }));
+      const tentTrimM = regMat(new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.6 }));
+      const poleM = regMat(new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.72, roughness: 0.3 }));
+      const crateM = regMat(new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.65 }));
+      const darkM = regMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.8 }));
+
+      // Command Canopy Tent (3.4m x 2.6m)
+      const canopy = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.16, 2.6), tentRoofM);
+      canopy.position.set(0, 2.15, 0); canopy.castShadow = true; campG.add(canopy);
+      const canopyCap = new THREE.Mesh(new THREE.ConeGeometry(1.9, 0.65, 4), tentRoofM);
+      canopyCap.rotation.y = Math.PI / 4; canopyCap.position.set(0, 2.52, 0); canopyCap.scale.set(1.25, 1, 0.95); campG.add(canopyCap);
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(3.46, 0.08, 2.66), tentTrimM);
+      trim.position.set(0, 2.08, 0); campG.add(trim);
+      [[-1.6,-1.2],[1.6,-1.2],[-1.6,1.2],[1.6,1.2]].forEach(([px,pz]) => {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 2.15, 8), poleM);
+        pole.position.set(px, 1.075, pz); campG.add(pole);
+      });
+
+      // Ground Control Folding Table + Dual Telemetry Monitors
+      const table = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.08, 0.85), poleM);
+      table.position.set(0, 0.82, -0.35); table.castShadow = true; campG.add(table);
+      [[-0.9,-0.68],[0.9,-0.68],[-0.9,-0.02],[0.9,-0.02]].forEach(([lx,lz]) => {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.82, 6), darkM);
+        leg.position.set(lx, 0.41, lz); campG.add(leg);
+      });
+      const scrMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+      [-0.46, 0.42].forEach(sx => {
+        const base = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.04, 0.42), darkM);
+        base.position.set(sx, 0.88, -0.32); campG.add(base);
+        const scr = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.4, 0.04), scrMat);
+        scr.position.set(sx, 1.08, -0.5); scr.rotation.x = -0.18; campG.add(scr);
+      });
+
+      // Spare Battery Pelican Cases (Orange & Dark Grey)
+      const case1 = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.36, 0.56), crateM);
+      case1.position.set(1.25, 0.18, 0.72); case1.castShadow = true; campG.add(case1);
+      const case2 = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.28, 0.45), darkM);
+      case2.position.set(1.25, 0.5, 0.72); case2.rotation.y = 0.2; campG.add(case2);
+
+      // Compact Field Chairs
+      [-0.55, 0.45].forEach(cx => {
+        const ch = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.42, 0.48), darkM);
+        ch.position.set(cx, 0.21, 0.55); campG.add(ch);
+      });
+
+      // Portable Comms Antenna Mast + Glowing Link Beacon
+      const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.07, 4.2, 8), poleM);
+      mast.position.set(-1.95, 2.1, -1.05); mast.castShadow = true; campG.add(mast);
+      const dish = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.22, 12), tentTrimM);
+      dish.position.set(-1.95, 3.65, -0.92); dish.rotation.x = -Math.PI / 2.4; campG.add(dish);
+      const mastLed = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
+      mastLed.position.set(-1.95, 4.28, -1.05); campG.add(mastLed);
+
+      // Warm Base Camp Lantern Light
+      const campLight = new THREE.PointLight(0x38bdf8, 0.85, 8);
+      campLight.position.set(0, 1.85, -0.1); campG.add(campLight);
+      world.add(campG);
+
+      // Orange Safety Cones around Drone Launch Pad Perimeter
+      const coneM = regMat(new THREE.MeshStandardMaterial({ color: 0xff5a1f, roughness: 0.7 }));
+      [0, Math.PI/2, Math.PI, Math.PI*1.5].forEach(ang => {
+        const sc = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.46, 8), coneM);
+        sc.position.set(scenario.home.x + Math.cos(ang) * 2.75, 0.23, scenario.home.z + Math.sin(ang) * 2.75);
+        sc.castShadow = true; world.add(sc);
+      });
+
+      if (scnKey === "plane") {
+        // --- High-Detail Displaced Alpine Mountains with Vertex-Blended Rock/Snow/Scree ---
+        const hash2 = (x, z) => {
+          const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453123;
+          return s - Math.floor(s);
+        };
+        const makeRidgePeak = (cx, cz, radius, height, seedOff) => {
+          const geo = new THREE.ConeGeometry(radius, height, 28, 18, false);
+          const pos = geo.attributes.position;
+          const colors = new Float32Array(pos.count * 3);
+          const cCol = new THREE.Color();
+          for (let i = 0; i < pos.count; i++) {
+            let x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+            const t = (y + height / 2) / height; // 0=base, 1=summit
+            if (t > 0.02 && t < 0.99) {
+              const ang = Math.atan2(z, x);
+              const ridge = Math.abs(Math.sin(ang * 5 + seedOff)) * 0.24 + Math.cos(ang * 9 - seedOff * 1.7) * 0.11;
+              const crag = (hash2(x * 0.6 + seedOff, z * 0.6 - seedOff) - 0.5) * 0.18;
+              const scale = 1.0 + (ridge + crag) * (1.0 - t * 0.45);
+              x *= scale; z *= scale;
+              y += (ridge * 1.2 + crag * 0.9) * (1 - Math.abs(t - 0.55) * 1.2);
+              pos.setXYZ(i, x, y, z);
+            }
+            const noise = hash2(x * 1.3 + seedOff, y * 0.9 + z * 1.3) * 0.12;
+            const snowLine = 0.56 + Math.sin(Math.atan2(z, x) * 4 + seedOff) * 0.09 + noise;
+            const hasSnow = (scenario.ambientTempC ?? 15) <= 2;
+            if (hasSnow && t > snowLine) cCol.setHex(t > 0.8 ? 0xf1f5f9 : 0xdbeafe);
+            else if (t > 0.26) cCol.setHex(noise > 0.07 ? 0x64748b : 0x475569);
+            else cCol.setHex(noise > 0.06 ? 0x3f4a3c : 0x334155);
+            colors[i * 3] = cCol.r; colors[i * 3 + 1] = cCol.g; colors[i * 3 + 2] = cCol.b;
+          }
+          geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+          geo.computeVertexNormals();
+          const mtnMat = regMat(new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 0.94, flatShading: true }));
+          mtnMat.userData.isMtn = true;
+          const mtn = new THREE.Mesh(geo, mtnMat);
+          mtn.position.set(cx, height / 2 - 0.8, cz);
+          mtn.castShadow = true; mtn.receiveShadow = true;
+          world.add(mtn);
+        };
+        // Determine 3D environment strictly from the active case's real-world terrain!
+        const terrStr = String(scenario.terrain || "Alpine Ridge").toLowerCase();
+        const planeEnv =
+          /runway|airport|apron|perimeter|suburban/.test(terrStr) ? "runway" :
+          /river|coast|seawall/.test(terrStr) ? "water" :
+          /forest|wetland|marsh|jungle|grassland/.test(terrStr) ? "forest" :
+          /desert|plains|countryside|tundra/.test(terrStr) ? "desert" :
+          "mountain";
+        const envSeed = (scenario.envSeed || 1) * 1.37;
+        const pHash = (n) => { const s = Math.sin(n * 91.7 + envSeed * 43.3) * 43758.5453; return s - Math.floor(s); };
+
+        if (planeEnv === "mountain") {
+          makeRidgePeak(-15, -14, 11, 14.5 + pHash(1) * 3, 1.2 + envSeed);
+          makeRidgePeak(-2, -18, 13.5, 19.0 + pHash(2) * 4, 2.7 + envSeed);
+          makeRidgePeak(12, -15, 12, 16.5 + pHash(3) * 4, 4.1 + envSeed);
+          makeRidgePeak(19, -5, 9.5, 11.5 + pHash(4) * 3, 5.4 + envSeed);
+          makeRidgePeak(-21, -2, 8.5, 10.0 + pHash(5) * 3, 0.6 + envSeed);
+          // 360° Distant Himalayan Horizon Ring
+          for (let i = 0; i < 16; i++) {
+            const ang = (i / 16) * Math.PI * 2 + pHash(i) * 0.14;
+            const dist = 56 + (i % 3) * 14 + pHash(i + 20) * 6;
+            const rx = Math.cos(ang) * dist, rz = Math.sin(ang) * dist;
+            const rad = 18 + (i % 4) * 5;
+            const ht = 20 + (i % 5) * 6 + pHash(i + 40) * 4;
+            makeRidgePeak(rx, rz, rad, ht, i * 1.37 + envSeed);
+          }
+        } else if (planeEnv === "runway") {
+          // Realistic Flat Airport Runway Strip + Threshold Markings + Edge Lights + Hangar & ATC Tower
+          const rwyMat = regMat(new THREE.MeshStandardMaterial({ color: 0x1f242c, roughness: 0.92 }));
+          const rwy = new THREE.Mesh(new THREE.BoxGeometry(170, 0.14, 16), rwyMat);
+          rwy.position.set(0, 0.04, -4); rwy.rotation.y = (pHash(1) - 0.5) * 0.25;
+          rwy.receiveShadow = true; world.add(rwy);
+          const markMat = regMat(new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.8 }));
+          for (let i = -7; i <= 7; i++) {
+            const dash = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.16, 0.45), markMat);
+            dash.position.set(i * 10, 0.06, -4); dash.rotation.y = rwy.rotation.y; world.add(dash);
+          }
+          // Threshold zebra bars
+          for (let side of [-68, 68]) {
+            for (let z = -6; z <= 6; z += 2.4) {
+              const bar = new THREE.Mesh(new THREE.BoxGeometry(7.5, 0.16, 0.8), markMat);
+              bar.position.set(side, 0.06, -4 + z); world.add(bar);
+            }
+          }
+          // Runway edge lights
+          const lAmber = regMat(new THREE.MeshBasicMaterial({ color: 0xfbbf24 }));
+          const lWhite = regMat(new THREE.MeshBasicMaterial({ color: 0xe2e8f0 }));
+          for (let i = -6; i <= 6; i++) {
+            for (let ez of [-12.2, 4.2]) {
+              const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.18, 6, 6), Math.abs(i) >= 4 ? lAmber : lWhite);
+              bulb.position.set(i * 12, 0.25, ez); world.add(bulb);
+            }
+          }
+          // Distant Airport Terminal, Hangar & ATC Control Tower
+          const termM = regMat(new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.7 }));
+          const glassM = regMat(new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.2, metalness: 0.5, transparent: true, opacity: 0.7 }));
+          const term = new THREE.Mesh(new THREE.BoxGeometry(28, 5.5, 11), termM);
+          term.position.set(-14 + pHash(3) * 18, 2.75, -36); term.castShadow = true; world.add(term);
+          const hangar = new THREE.Mesh(new THREE.BoxGeometry(16, 6.2, 12), regMat(new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.8 })));
+          hangar.position.set(22 - pHash(4) * 10, 3.1, -34); hangar.castShadow = true; world.add(hangar);
+          const tower = new THREE.Mesh(new THREE.BoxGeometry(3.2, 14, 3.2), termM);
+          tower.position.set(3, 7, -38); world.add(tower);
+          const cab = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 2.1, 2.4, 8), glassM);
+          cab.position.set(3, 15, -38); world.add(cab);
+        } else if (planeEnv === "water") {
+          // Coastal / River Shoreline: Open Shimmering Water + Rocky Seawall Embankment
+          const seaMat = regMat(new THREE.MeshStandardMaterial({ color: 0x0f3b5c, roughness: 0.25, metalness: 0.35 }));
+          const sea = new THREE.Mesh(new THREE.PlaneGeometry(230, 120), seaMat);
+          sea.rotation.x = -Math.PI / 2; sea.position.set(0, 0.08, -66); world.add(sea);
+          const wallMat = regMat(new THREE.MeshStandardMaterial({ color: 0x525b66, roughness: 0.92 }));
+          const wall = new THREE.Mesh(new THREE.BoxGeometry(160, 0.9, 4.5), wallMat);
+          wall.position.set(0, 0.35, -10.5); wall.receiveShadow = true; world.add(wall);
+          // Riprock boulders along shoreline
+          const rkMat = regMat(new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.95, flatShading: true }));
+          for (let i = 0; i < 22; i++) {
+            const rk = new THREE.Mesh(new THREE.DodecahedronGeometry(0.9 + pHash(i) * 1.4, 0), rkMat);
+            rk.position.set(-48 + i * 4.6 + pHash(i + 5) * 1.8, 0.3, -12.8 - pHash(i + 9) * 2.5);
+            world.add(rk);
+          }
+          // Distant lighthouse / coastal beacon
+          const lh = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.3, 12, 8), regMat(new THREE.MeshStandardMaterial({ color: 0xe2e8f0 })));
+          lh.position.set(34 * (pHash(2) > 0.5 ? 1 : -1), 6, -15); world.add(lh);
+        } else if (planeEnv === "forest") {
+          // Dense Forest / Tropical Jungle / Marshland Clearing (no mountains!)
+          const fTrunk = regMat(new THREE.MeshStandardMaterial({ color: 0x443222, roughness: 0.95 }));
+          const fLeaf1 = regMat(new THREE.MeshStandardMaterial({ color: 0x1b3d26, roughness: 0.92, flatShading: true }));
+          const fLeaf2 = regMat(new THREE.MeshStandardMaterial({ color: 0x264c2e, roughness: 0.9, flatShading: true }));
+          for (let i = 0; i < 48; i++) {
+            const ang = (i / 48) * Math.PI * 2 + pHash(i) * 0.25;
+            const dist = 16 + pHash(i + 10) * 44;
+            const tx = Math.cos(ang) * dist, tz = Math.sin(ang) * dist;
+            if (Math.hypot(tx + 16, tz - 14) < 7) continue; // Keep base camp clear
+            const sc = 0.9 + pHash(i + 30) * 1.2;
+            const tg = new THREE.Group(); tg.position.set(tx, 0, tz);
+            const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.18 * sc, 0.28 * sc, 2.2 * sc, 6), fTrunk);
+            tr.position.y = 1.1 * sc; tg.add(tr);
+            const c1 = new THREE.Mesh(new THREE.ConeGeometry(1.6 * sc, 4.2 * sc, 7), i % 2 === 0 ? fLeaf1 : fLeaf2);
+            c1.position.y = 3.5 * sc; c1.castShadow = true; tg.add(c1);
+            const c2 = new THREE.Mesh(new THREE.ConeGeometry(1.1 * sc, 3.0 * sc, 7), fLeaf2);
+            c2.position.y = 5.4 * sc; tg.add(c2);
+            world.add(tg);
+          }
+          // Shallow marsh puddles
+          const mudMat = regMat(new THREE.MeshStandardMaterial({ color: 0x1d3b38, roughness: 0.3, metalness: 0.25 }));
+          for (let i = 0; i < 5; i++) {
+            const p = new THREE.Mesh(new THREE.CircleGeometry(3.2 + pHash(i) * 3.5, 16), mudMat);
+            p.rotation.x = -Math.PI / 2;
+            p.position.set(-22 + pHash(i + 3) * 44, 0.05, -20 + pHash(i + 7) * 36);
+            world.add(p);
+          }
+        } else {
+          // Desert / Open Plains / Countryside / Frozen Tundra: flat horizon + low rolling dunes/mesas
+          const duneColor = /tundra/.test(terrStr) ? 0x64748b : /desert/.test(terrStr) ? 0x8a704c : 0x4c503a;
+          const duneMat = regMat(new THREE.MeshStandardMaterial({ color: duneColor, roughness: 0.96, flatShading: true }));
+          for (let i = 0; i < 14; i++) {
+            const ang = (i / 14) * Math.PI * 2 + pHash(i) * 0.3;
+            const dist = 36 + pHash(i + 15) * 42;
+            const rad = 12 + pHash(i + 5) * 14;
+            const ht = 2.5 + pHash(i + 9) * 4.5;
+            const dGeo = new THREE.ConeGeometry(rad, ht, 10, 2);
+            const dune = new THREE.Mesh(dGeo, duneMat);
+            dune.position.set(Math.cos(ang) * dist, ht / 2 - 0.6, Math.sin(ang) * dist);
+            dune.receiveShadow = true; world.add(dune);
+          }
+          // Scattered field boulders
+          const bMat = regMat(new THREE.MeshStandardMaterial({ color: /tundra/.test(terrStr) ? 0x94a3b8 : 0x57534e, roughness: 0.95, flatShading: true }));
+          for (let i = 0; i < 18; i++) {
+            const b = new THREE.Mesh(new THREE.DodecahedronGeometry(0.45 + pHash(i) * 0.8, 0), bMat);
+            b.position.set(-30 + pHash(i + 4) * 60, 0.25, -28 + pHash(i + 8) * 52);
+            world.add(b);
+          }
+        }
+
+        // Scattered Conifer Pines ONLY on mountain or forest terrains (not runways/deserts/coast)
+        if (planeEnv === "mountain" || planeEnv === "forest") {
+        const trunkM = regMat(new THREE.MeshStandardMaterial({ color: 0x4a3525, roughness: 0.95 }));
+        const pineM = regMat(new THREE.MeshStandardMaterial({ color: 0x1e3a29, roughness: 0.9, flatShading: true }));
+        [[-18,7],[-14,9],[-19,2],[-12,-5],[15,8],[18,4],[14,12],[10,13],[-8,13],[16,-1]].forEach(([tx,tz], idx) => {
+          const tg = new THREE.Group(); tg.position.set(tx, 0, tz);
+          const hScale = 0.8 + (idx % 3) * 0.22;
+          const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 1.1 * hScale, 6), trunkM);
+          tr.position.y = 0.55 * hScale; tg.add(tr);
+          [0, 1, 2].forEach(lvl => {
+            const cn = new THREE.Mesh(new THREE.ConeGeometry((0.95 - lvl * 0.24) * hScale, 1.35 * hScale, 7), pineM);
+            cn.position.y = (1.35 + lvl * 0.72) * hScale; cn.castShadow = true; tg.add(cn);
+          });
+          world.add(tg);
+        });
+        }
+
+        // Impact skid trench & scorched earth streak behind wreckage
+        const trench = new THREE.Mesh(
+          new THREE.PlaneGeometry(14, 3.8),
+          new THREE.MeshBasicMaterial({ color: 0x1c1917, transparent: true, opacity: 0.55, side: THREE.DoubleSide })
+        );
+        trench.rotation.x = -Math.PI / 2; trench.rotation.z = -0.35; trench.position.set(-1.5, 0.03, -2.5);
+        world.add(trench);
+
+        // --- Procedural Weathered Fuselage Livery Texture (windows, stripe, rivets, scorch) ---
+        const fCan = document.createElement("canvas"); fCan.width = 512; fCan.height = 256;
+        const fc = fCan.getContext("2d");
+        fc.fillStyle = "#e2e8f0"; fc.fillRect(0, 0, 512, 256);
+        fc.fillStyle = "#94a3b8"; fc.fillRect(0, 145, 512, 111); // lower belly grey
+        fc.fillStyle = "#0369a1"; fc.fillRect(0, 128, 512, 17);  // navy airline stripe
+        fc.fillStyle = "#f97316"; fc.fillRect(0, 121, 512, 7);   // orange accent stripe
+        // Panel seam lines
+        fc.strokeStyle = "rgba(51,65,85,0.28)"; fc.lineWidth = 1.5;
+        for (let px = 32; px < 512; px += 48) { fc.beginPath(); fc.moveTo(px, 0); fc.lineTo(px, 256); fc.stroke(); }
+        // Passenger cabin windows
+        for (let wx = 44; wx < 460; wx += 26) {
+          fc.fillStyle = "#0f172a";
+          fc.beginPath(); fc.roundRect(wx, 92, 12, 18, 4); fc.fill();
+          fc.strokeStyle = "#cbd5e1"; fc.lineWidth = 1; fc.stroke();
+        }
+        // Emergency exit door outline + tail registration VT-JSN
+        fc.strokeStyle = "#dc2626"; fc.lineWidth = 2; fc.strokeRect(212, 82, 26, 42);
+        fc.fillStyle = "#0f172a"; fc.font = "bold 20px monospace"; fc.fillText("VT-JSN", 315, 76);
+        fc.fillStyle = "#dc2626"; fc.font = "bold 10px sans-serif"; fc.fillText("RESCUE CUT", 200, 74);
+        // Fire scorch grime along right rear fuselage
+        const sg = fc.createRadialGradient(420, 130, 12, 420, 130, 110);
+        sg.addColorStop(0, "rgba(15,15,15,0.85)"); sg.addColorStop(1, "rgba(15,15,15,0)");
+        fc.fillStyle = sg; fc.fillRect(280, 0, 232, 256);
+        const fuseTex = new THREE.CanvasTexture(fCan);
+        fuseTex.anisotropy = 8;
+
+        const fuseMat = regMat(new THREE.MeshStandardMaterial({ map: fuseTex, color: 0xffffff, metalness: 0.45, roughness: 0.42 }));
+        const alumMat = regMat(new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.62, roughness: 0.34 }));
+        const darkMetal = regMat(new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.72, roughness: 0.38 }));
+        const tailLivery = regMat(new THREE.MeshStandardMaterial({ color: 0xea580c, metalness: 0.32, roughness: 0.44 }));
+
+        // --- Refined Commercial Twin-Jet Wreckage (A320 / 737 style, LatheGeometry + Swept Airfoils) ---
+        const glassMat = regMat(new THREE.MeshStandardMaterial({ color: 0x0b1220, metalness: 0.92, roughness: 0.1 }));
+        const lipMat = regMat(new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.88, roughness: 0.18 }));
+        const redBeacon = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+        const seatMat = regMat(new THREE.MeshStandardMaterial({ color: 0x1d4ed8, roughness: 0.82 }));
+        const tireMat = regMat(new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.94 }));
+        const scorchMat = regMat(new THREE.MeshStandardMaterial({ color: 0x1f242c, roughness: 0.92, metalness: 0.2 }));
+
+        // Helper: realistic swept tapered wing / stabilizer via beveled ExtrudeGeometry
+        const makeSweptWing = (rootChord, tipChord, span, sweepBack, thick, mat) => {
+          const s = new THREE.Shape();
+          s.moveTo(0, 0);
+          s.lineTo(rootChord, 0);
+          s.lineTo(sweepBack + tipChord, span);
+          s.lineTo(sweepBack, span);
+          s.closePath();
+          const g = new THREE.ExtrudeGeometry(s, {
+            depth: thick, bevelEnabled: true, bevelThickness: thick * 0.45,
+            bevelSize: thick * 0.4, bevelSegments: 2
+          });
+          g.rotateX(Math.PI / 2);
+          const m = new THREE.Mesh(g, mat);
+          m.castShadow = true; m.receiveShadow = true;
+          return m;
+        };
+
+        // Helper: detailed CFM56 turbofan engine (lip, 16 fan blades, spinner, exhaust cone)
+        const makeTurbofan = (damaged = false) => {
+          const eg = new THREE.Group();
+          const outer = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.74, 2.25, 28, 1, true), damaged ? scorchMat : alumMat);
+          outer.rotation.z = Math.PI / 2; outer.castShadow = true; eg.add(outer);
+          const lip = new THREE.Mesh(new THREE.TorusGeometry(0.69, 0.085, 12, 28), lipMat);
+          lip.rotation.y = Math.PI / 2; lip.position.x = -1.1; eg.add(lip);
+          const duct = new THREE.Mesh(new THREE.CylinderGeometry(0.61, 0.56, 2.0, 24), new THREE.MeshBasicMaterial({ color: 0x090d14, side: THREE.BackSide }));
+          duct.rotation.z = Math.PI / 2; eg.add(duct);
+          const core = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.9, 16), darkMetal);
+          core.rotation.z = -Math.PI / 2; core.position.x = 1.28; eg.add(core);
+          // Spinner cone
+          const spin = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.52, 16), lipMat);
+          spin.rotation.z = Math.PI / 2; spin.position.x = -0.82; eg.add(spin);
+          // 16 angled fan blades
+          for (let i = 0; i < 16; i++) {
+            const bl = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.48, 0.11), darkMetal);
+            const a = (i / 16) * Math.PI * 2;
+            bl.position.set(-0.78, Math.cos(a) * 0.34, Math.sin(a) * 0.34);
+            bl.rotation.x = a; bl.rotation.y = 0.4;
+            eg.add(bl);
+          }
+          return eg;
+        };
+
+        // 1) Forward Main Fuselage (Smooth LatheGeometry nose -> constant cabin -> torn break)
+        const fwdG = new THREE.Group();
+        fwdG.position.set(-2.2, 1.32, -3.0);
+        fwdG.rotation.set(0.06, 0.32, -0.05);
+
+        const fwdPts = [
+          new THREE.Vector2(0.01, -7.2),
+          new THREE.Vector2(0.38, -6.95),
+          new THREE.Vector2(0.76, -6.45),
+          new THREE.Vector2(1.06, -5.8),
+          new THREE.Vector2(1.26, -5.0),
+          new THREE.Vector2(1.38, -4.1),
+          new THREE.Vector2(1.42, -3.2),
+          new THREE.Vector2(1.42, 2.2),
+          new THREE.Vector2(1.40, 2.6)
+        ];
+        const fwdGeo = new THREE.LatheGeometry(fwdPts, 36);
+        fwdGeo.rotateZ(-Math.PI / 2); // Orient axis along X (-7.2 nose -> +2.6 cabin break)
+        const fwdHull = new THREE.Mesh(fwdGeo, fuseMat);
+        fwdHull.castShadow = true; fwdHull.receiveShadow = true;
+        fwdG.add(fwdHull);
+
+        // Sleek dark dielectric nose radome tip cap
+        const radome = new THREE.Mesh(new THREE.SphereGeometry(0.54, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.52), scorchMat);
+        radome.rotation.z = Math.PI / 2; radome.position.set(-6.78, -0.04, 0); radome.scale.set(0.95, 1.12, 0.95);
+        fwdG.add(radome);
+
+        // Flush wrap-around angled cockpit windshield panes (no boxy protrusion!)
+        [[-0.46, 0.36], [-0.16, 0.14], [0.16, -0.14], [0.46, -0.36]].forEach(([pz, yaw], idx) => {
+          const pane = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.32, 0.32), glassMat);
+          pane.position.set(-5.05 + (idx === 0 || idx === 3 ? 0.24 : 0), 0.72, pz);
+          pane.rotation.set(0, yaw, 0.48);
+          fwdG.add(pane);
+        });
+
+        // Wing-to-body aerodynamic belly fairing
+        const fairing = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 4.4, 20), alumMat);
+        fairing.rotation.z = Math.PI / 2; fairing.scale.set(0.55, 1.0, 1.18);
+        fairing.position.set(-0.6, -0.82, 0); fairing.castShadow = true; fwdG.add(fairing);
+
+        // Dorsal SATCOM hump & VHF blade antennas
+        const satDome = new THREE.Mesh(new THREE.SphereGeometry(0.38, 16, 10), lipMat);
+        satDome.scale.set(1.9, 0.42, 0.9); satDome.position.set(-1.5, 1.42, 0); fwdG.add(satDome);
+        const ant1 = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, 0.04), lipMat);
+        ant1.position.set(-3.4, 1.52, 0); fwdG.add(ant1);
+        const beacon1 = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), redBeacon);
+        beacon1.position.set(-0.3, 1.46, 0); fwdG.add(beacon1);
+
+        // Exposed dark interior cabin + rows of tilted airline seats + structural ribs at the break
+        const cabinVoid = new THREE.Mesh(new THREE.CylinderGeometry(1.24, 1.24, 1.4, 20), new THREE.MeshBasicMaterial({ color: 0x090d14 }));
+        cabinVoid.rotation.z = Math.PI / 2; cabinVoid.position.set(1.95, 0.02, 0); fwdG.add(cabinVoid);
+        for (let r = 0; r < 2; r++) {
+          [-0.52, 0.52].forEach(sz => {
+            const seat = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.68, 0.42), seatMat);
+            seat.position.set(1.55 + r * 0.62, -0.18, sz); seat.rotation.z = r ? -0.18 : 0.1;
+            fwdG.add(seat);
+          });
+        }
+        for (let k = 0; k < 5; k++) {
+          const rib = new THREE.Mesh(new THREE.TorusGeometry(1.36, 0.055, 6, 20, Math.PI * 1.45), alumMat);
+          rib.rotation.y = Math.PI / 2; rib.rotation.x = k * 0.42;
+          rib.position.set(2.05 + k * 0.16, 0, 0); fwdG.add(rib);
+        }
+
+        // Attached starboard swept wing stub (sheared mid-span with exposed spars)
+        const stub = makeSweptWing(3.1, 1.7, 3.6, 1.35, 0.24, alumMat);
+        stub.rotation.y = Math.PI; stub.position.set(0.65, -0.58, -1.1); stub.rotation.x = -0.09;
+        fwdG.add(stub);
+
+        // Bent nose & main landing gear struts with dual rubber wheels
+        const gearG = new THREE.Group(); gearG.position.set(-4.3, -1.18, 0.25); gearG.rotation.z = 0.52;
+        gearG.add(new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 1.25, 10), darkMetal));
+        [-0.18, 0.18].forEach(tz => {
+          const w = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.18, 16), tireMat);
+          w.rotation.x = Math.PI / 2; w.position.set(0, -0.62, tz); gearG.add(w);
+        });
+        fwdG.add(gearG);
+        world.add(fwdG);
+
+        // 2) Separated & Tilted Aft Tail Section (Smooth tapering LatheGeometry cone + Swept Fins)
+        const tailG = new THREE.Group();
+        tailG.position.set(2.9, 1.05, -4.15);
+        tailG.rotation.set(0.11, -0.14, -0.1);
+
+        const aftPts = [
+          new THREE.Vector2(1.38, -2.0),
+          new THREE.Vector2(1.32, -0.9),
+          new THREE.Vector2(1.12, 0.3),
+          new THREE.Vector2(0.82, 1.6),
+          new THREE.Vector2(0.45, 2.9),
+          new THREE.Vector2(0.18, 3.7)
+        ];
+        const aftGeo = new THREE.LatheGeometry(aftPts, 32);
+        aftGeo.rotateZ(-Math.PI / 2);
+        const aftHull = new THREE.Mesh(aftGeo, fuseMat);
+        aftHull.castShadow = true; aftHull.receiveShadow = true;
+        tailG.add(aftHull);
+
+        // Exposed rear cabin interior bulkhead
+        const aftVoid = new THREE.Mesh(new THREE.CircleGeometry(1.22, 20), new THREE.MeshBasicMaterial({ color: 0x090d14, side: THREE.DoubleSide }));
+        aftVoid.rotation.y = -Math.PI / 2; aftVoid.position.set(-1.98, 0, 0); tailG.add(aftVoid);
+
+        // Sculpted swept vertical tail fin + top beacon + orange/navy livery
+        const vFinShape = new THREE.Shape();
+        vFinShape.moveTo(0, 0); vFinShape.lineTo(2.9, 0); vFinShape.lineTo(3.85, 3.7); vFinShape.lineTo(2.45, 3.7); vFinShape.closePath();
+        const vFin = new THREE.Mesh(
+          new THREE.ExtrudeGeometry(vFinShape, { depth: 0.22, bevelEnabled: true, bevelSize: 0.05, bevelThickness: 0.05, bevelSegments: 2 }),
+          tailLivery
+        );
+        vFin.position.set(-0.35, 0.65, -0.11); vFin.castShadow = true; tailG.add(vFin);
+        const finBeacon = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), redBeacon);
+        finBeacon.position.set(3.25, 4.42, 0); tailG.add(finBeacon);
+
+        // Swept tapered horizontal stabilizers (left & right)
+        const hL = makeSweptWing(1.75, 0.72, 3.9, 1.35, 0.14, alumMat);
+        hL.position.set(1.4, 0.42, 0.35); hL.rotation.x = 0.06; tailG.add(hL);
+        const hR = makeSweptWing(1.75, 0.72, 3.9, 1.35, 0.14, alumMat);
+        hR.rotation.y = Math.PI; hR.position.set(3.15, 0.42, -0.35); hR.rotation.x = -0.06; tailG.add(hR);
+        world.add(tailG);
+
+        // 3) Torn-Off Port Swept Airfoil Wing with Flap Track Fairings & Blended Curved Winglet
+        const wingG = new THREE.Group();
+        wingG.position.set(-1.35, 0.52, 1.55);
+        wingG.rotation.set(0.06, 0.56, -0.07);
+        const mainW = makeSweptWing(3.4, 1.15, 8.6, 3.25, 0.24, alumMat);
+        mainW.position.set(-1.4, 0.08, -1.6); wingG.add(mainW);
+        // Blended swept winglet
+        const wlet = new THREE.Mesh(new THREE.BoxGeometry(0.95, 1.5, 0.12), tailLivery);
+        wlet.position.set(2.45, 0.76, 7.0); wlet.rotation.set(0.14, 0, -0.22); wlet.castShadow = true; wingG.add(wlet);
+        // Flap track fairings underneath trailing edge
+        [0.4, 2.4, 4.4].forEach((fz, i) => {
+          const fairingPod = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 1.25 - i * 0.15, 10), darkMetal);
+          fairingPod.rotation.z = Math.PI / 2; fairingPod.position.set(1.65 + i * 0.75, -0.14, fz);
+          wingG.add(fairingPod);
+        });
+        world.add(wingG);
+
+        // 4) Detailed Detached Twin Turbofan Engines + Pylon
+        const eng1 = makeTurbofan(true);
+        eng1.position.set(1.9, 0.78, -0.35); eng1.rotation.set(0.14, 0.52, 0.08); world.add(eng1);
+        const eng2 = makeTurbofan(false);
+        eng2.position.set(-5.6, 0.62, 2.35); eng2.rotation.set(0.22, 0.92, -0.12); world.add(eng2);
+
+        // Warm flickering fire light reflecting off metallic fuselage & nearby rocks
+        const fireLight = new THREE.PointLight(0xf97316, 2.0, 20);
+        fireLight.position.set(1.8, 2.2, -1.6); world.add(fireLight);
+
+        // Orange Flight Data Recorder (black box) + scattered passenger luggage
+        const fdr = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.28, 0.34), regMat(new THREE.MeshStandardMaterial({ color: 0xff4d00, emissive: 0x7c2d12, emissiveIntensity: 0.4 })));
+        fdr.position.set(4.5, 0.16, 1.8); fdr.rotation.y = 0.55; fdr.castShadow = true; world.add(fdr);
+        const lugColors = [0xdc2626, 0x2563eb, 0xfacc15, 0x16a34a, 0x9333ea];
+        [[-5.2,3.6],[-3.9,1.8],[-1.1,4.6],[0.9,2.8],[4.8,0.4],[5.6,-2.1]].forEach(([lx,lz], i) => {
+          const bag = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.26, 0.46), regMat(new THREE.MeshStandardMaterial({ color: lugColors[i % lugColors.length], roughness: 0.78 })));
+          bag.position.set(lx, 0.14, lz); bag.rotation.set(0.06 * i, i * 1.1, 0.04); bag.castShadow = true; world.add(bag);
+        });
+
+        // Craggy rocky debris field & aluminum fuselage shards
+        const rockM = regMat(new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.96, flatShading: true }));
+        for (let i = 0; i < 34; i++) {
+          const rb = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24 + Math.random() * 0.55, 0), i % 5 === 0 ? alumMat : rockM);
+          rb.scale.set(1 + Math.random() * 0.5, 0.55 + Math.random() * 0.6, 1 + Math.random() * 0.5);
+          rb.position.set((Math.random() - 0.5) * 24, 0.18, (Math.random() - 0.5) * 20);
+          rb.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+          rb.castShadow = true; world.add(rb);
+        }
+      } else {
+        // --- High-Detail Urban Building Collapse Scene (Visible in RGB & Satellite!) ---
+        const makeFacadeTex = (baseHex, winDark, rows, cols) => {
+          const fc = document.createElement("canvas"); fc.width = 256; fc.height = 256;
+          const g = fc.getContext("2d");
+          g.fillStyle = baseHex; g.fillRect(0, 0, 256, 256);
+          // Concrete floor banding & weathering
+          for (let r = 0; r < rows; r++) {
+            g.fillStyle = "rgba(15,23,42,0.16)";
+            g.fillRect(0, r * (256 / rows), 256, 6);
+            for (let c = 0; c < cols; c++) {
+              const wx = c * (256 / cols) + 12, wy = r * (256 / rows) + 14;
+              const ww = (256 / cols) - 24, wh = (256 / rows) - 26;
+              g.fillStyle = (r + c) % 5 === 0 ? "#475569" : winDark;
+              g.fillRect(wx, wy, ww, wh);
+              g.strokeStyle = "rgba(226,232,240,0.4)"; g.lineWidth = 2;
+              g.strokeRect(wx, wy, ww, wh);
+            }
+          }
+          const t = new THREE.CanvasTexture(fc); t.anisotropy = 8; return t;
+        };
+
+        const cm = regMat(new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.94, flatShading: true }));
+        const darkConc = regMat(new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.95 }));
+        const rebarM = regMat(new THREE.MeshStandardMaterial({ color: 0x7c2d12, metalness: 0.72, roughness: 0.55 }));
+        const roofM = regMat(new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.9 }));
+        const bldgTex1 = makeFacadeTex("#cbd5e1", "#0f172a", 4, 4);
+        const bldgTex2 = makeFacadeTex("#b49a89", "#1e293b", 5, 3);
+        const bldgMat1 = regMat(new THREE.MeshStandardMaterial({ map: bldgTex1, color: 0xffffff, roughness: 0.88 }));
+        const bldgMat2 = regMat(new THREE.MeshStandardMaterial({ map: bldgTex2, color: 0xffffff, roughness: 0.88 }));
+
+        // Proper surrounding multi-story buildings with rooftop AC units & water tanks (crisp in Satellite!)
+        const addBuilding = (x, z, w, h, d, mat, damaged = false) => {
+          const bg = new THREE.Group(); bg.position.set(x, 0, z);
+          const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+          body.position.y = h / 2; body.castShadow = true; body.receiveShadow = true; bg.add(body);
+          // Rooftop parapet rim + AC units / blue water tank
+          const rim = new THREE.Mesh(new THREE.BoxGeometry(w + 0.35, 0.35, d + 0.35), darkConc);
+          rim.position.y = h + 0.12; bg.add(rim);
+          if (!damaged) {
+            const ac = new THREE.Mesh(new THREE.BoxGeometry(w * 0.22, 0.7, d * 0.22), darkConc);
+            ac.position.set(-w * 0.2, h + 0.5, 0); bg.add(ac);
+            const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 1.1, 12), regMat(new THREE.MeshStandardMaterial({ color: 0x0284c7, roughness: 0.5 })));
+            tank.position.set(w * 0.22, h + 0.7, d * 0.15); bg.add(tank);
+          } else {
+            // Jagged broken upper wall edge + exposed steel rebar
+            for (let r = -3; r <= 3; r++) {
+              const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.8, 6), rebarM);
+              rod.position.set(r * (w / 8), h + 0.7, d * 0.42);
+              rod.rotation.x = 0.25 + (r % 2) * 0.15; bg.add(rod);
+            }
+          }
+          world.add(bg);
+        };
+        // Fully randomized surrounding city block + 360° skyline on every Reset!
+        const cSeed = (scenario.envSeed || 1) * 1.91;
+        const cHash = (n) => { const s = Math.sin(n * 73.1 + cSeed * 59.7) * 43758.5453; return s - Math.floor(s); };
+        const palettes = [
+          ["#cbd5e1", "#0f172a"], ["#b49a89", "#1e293b"], ["#94a3b8", "#0c1828"],
+          ["#a88a74", "#231f20"], ["#7f93a8", "#101824"], ["#c7baa8", "#27272a"]
+        ];
+        const pal1 = palettes[Math.floor(cHash(1) * palettes.length)];
+        const pal2 = palettes[Math.floor(cHash(2) * palettes.length)];
+        const dynMat1 = regMat(new THREE.MeshStandardMaterial({ map: makeFacadeTex(pal1[0], pal1[1], 3 + Math.floor(cHash(3) * 3), 3 + Math.floor(cHash(4) * 3)), color: 0xffffff, roughness: 0.88 }));
+        const dynMat2 = regMat(new THREE.MeshStandardMaterial({ map: makeFacadeTex(pal2[0], pal2[1], 4 + Math.floor(cHash(5) * 3), 3 + Math.floor(cHash(6) * 2)), color: 0xffffff, roughness: 0.88 }));
+
+        // Near surrounding buildings (5 to 7 varied structures around the collapse zone, keeping base camp clear)
+        const nearCount = 5 + Math.floor(cHash(7) * 3);
+        const nearAnchors = [
+          [-16, -12], [-5.5, -14.5], [17.5, -11], [18.5, 3.5], [8, -16], [-18, -2], [14, 14]
+        ];
+        for (let i = 0; i < nearCount; i++) {
+          const [ax, az] = nearAnchors[i % nearAnchors.length];
+          const nx = ax + (cHash(i * 3 + 10) - 0.5) * 4.5;
+          const nz = az + (cHash(i * 3 + 11) - 0.5) * 4.0;
+          if (Math.hypot(nx + 16, nz - 14) < 7.5) continue;
+          const nw = 5.5 + cHash(i + 20) * 5.0;
+          const nh = 6.5 + cHash(i + 30) * 9.5;
+          const nd = 5.5 + cHash(i + 40) * 4.5;
+          addBuilding(nx, nz, nw, nh, nd, i % 2 === 0 ? dynMat1 : dynMat2, cHash(i + 50) > 0.65);
+        }
+        // 360° Randomized Urban Skyline Horizon (20 to 28 surrounding city towers)
+        const skyCount = 20 + Math.floor(cHash(8) * 9);
+        for (let i = 0; i < skyCount; i++) {
+          const ang = (i / skyCount) * Math.PI * 2 + (cHash(i + 60) - 0.5) * 0.18;
+          const dist = 38 + (i % 3) * 14 + cHash(i + 70) * 12;
+          const bx = Math.cos(ang) * dist, bz = Math.sin(ang) * dist;
+          const bw = 7 + cHash(i + 80) * 10, bd = 7 + cHash(i + 90) * 9;
+          const bh = 7 + cHash(i + 100) * 22;
+          addBuilding(bx, bz, bw, bh, bd, cHash(i + 110) > 0.5 ? dynMat1 : dynMat2, cHash(i + 120) > 0.85);
+        }
+
+        // Collapsed pancake concrete slabs with protruding rusted rebar rods
+        [[3,2.2,-6,6.8,0.65,5.8,0.28,-0.2],[-6,2.4,-9,6.2,0.65,5.2,-0.32,0.26],[11,2.6,-8,5.4,0.65,4.8,0.36,0.18],[2.5,0.85,-5.5,6.4,0.55,5.2,0.08,0.05]].forEach(([x,y,z,w,h,d,rx,rz]) => {
+          const sg = new THREE.Group(); sg.position.set(x, y, z); sg.rotation.set(rx, 0.2, rz);
+          const s = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), cm); s.castShadow = true; s.receiveShadow = true; sg.add(s);
+          for (let k = -2; k <= 2; k++) {
+            const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.4, 5), rebarM);
+            rod.rotation.z = Math.PI / 2; rod.position.set(w / 2 + 0.45, 0, k * 0.9); sg.add(rod);
+          }
+          world.add(sg);
+        });
+
+        // Concrete structural columns & heavy rubble debris field
+        [[-8,-4],[1,-9.5],[7.5,-3.5],[12.5,-4.5]].forEach(([cx, cz]) => {
+          const col = new THREE.Mesh(new THREE.BoxGeometry(0.85, 3.4, 0.85), darkConc);
+          col.position.set(cx, 1.5, cz); col.rotation.z = 0.22; col.castShadow = true; world.add(col);
+        });
+        for (let i = 0; i < 46; i++) {
+          const rb = new THREE.Mesh(new THREE.DodecahedronGeometry(0.24 + Math.random() * 0.58, 0), i % 3 === 0 ? darkConc : cm);
+          rb.scale.set(1 + Math.random() * 0.6, 0.5 + Math.random() * 0.5, 1 + Math.random() * 0.6);
+          rb.position.set((Math.random() - 0.5) * 24, 0.24, (Math.random() - 0.5) * 19);
+          rb.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+          rb.castShadow = true; world.add(rb);
+        }
+      }
+
+      scenario.targets.forEach(t => {
+        if (t.tempC > 100) addFire(t.x, t.humanY, t.z);
+        else if (t.hasBreathing) addHuman(t);
+        else {
+          const wm = new THREE.Mesh(new THREE.BoxGeometry(2.5,0.38,1.9), new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.7 }));
+          wm.position.set(t.x,0.3,t.z); world.add(wm);
+          const wh = new THREE.Mesh(new THREE.CircleGeometry(1.4,24), new THREE.MeshBasicMaterial({ color: 0xec4899, transparent: true, opacity: 0.28, side: THREE.DoubleSide }));
+          wh.rotation.x = -Math.PI/2; wh.position.set(t.x,0.08,t.z); world.add(wh);
+        }
+      });
+      applyVision();
+    }
+
+    function applyVision() {
+      const th = visionMode === "thermal", xr = visionMode === "xray", sat = visionMode === "sat";
+      scene.background = new THREE.Color(th ? 0x0b0520 : scenario.sky);
+      scene.fog.color.setHex(th ? 0x0b0520 : scenario.sky);
+      $("thermal-bar").classList.toggle("hidden", !th && !xr);
+      $("sat-overlay").classList.toggle("hidden", !sat);
+      $("sat-label").textContent = `HD ESRI SATELLITE (4×4 • Z${scenario.satZoom}) • ${scenario.coords}`;
+      ["rgb","thermal","xray","sat"].forEach(m => {
+        $(`vis-${m}`).className = "btn px-2 py-0.5 rounded text-[10.5px] " + (m===visionMode
+          ? (m==="thermal"?"bg-orange-500 text-slate-950 font-semibold":m==="xray"?"bg-sky-500 text-slate-950 font-semibold":m==="sat"?"bg-emerald-400 text-slate-950 font-semibold":"bg-cyan-600 text-white font-semibold")
+          : (m==="sat"?"text-emerald-300":"text-slate-300"));
+      });
+      rubbleMats.forEach(r => {
+        if (sat && (r.m === groundMesh?.material || r.m.userData.isMtn)) {
+          r.m.map = getSatTexture(scnKey);
+          r.m.vertexColors = false;
+          r.m.color.setHex(r.m.userData.isMtn ? 0xdbe3d8 : 0xffffff);
+          r.m.flatShading = false;
+          r.m.transparent = false; r.m.opacity = 1; r.m.depthWrite = true;
+        } else {
+          r.m.map = (th || xr) ? null : r.map;
+          r.m.vertexColors = (th || xr) ? false : r.vc;
+          r.m.color.setHex(th ? 0x281754 : xr ? 0x334155 : r.c);
+          if (r.m.userData.isMtn) r.m.flatShading = true;
+          r.m.transparent = xr; r.m.opacity = xr ? 0.24 : r.op; r.m.depthWrite = !xr;
+        }
+        r.m.needsUpdate = true;
+      });
+      if (sat) camMode = "top";
+      humanMeshes.forEach(h => {
+        const hot = th || xr, warm = h.t.tempC >= 30;
+        if (hot) {
+          const cc = warm ? 0xfef08a : 0x38bdf8, bc = warm ? 0xf97316 : 0x0ea5e9;
+          h.hm.color.setHex(cc); h.hm.emissive.setHex(cc); h.hm.emissiveIntensity = 1.3;
+          h.tm.color.setHex(bc); h.tm.emissive.setHex(bc); h.tm.emissiveIntensity = 1.1;
+          h.lm.color.setHex(warm ? 0xe11d48 : 0x0284c7); h.lm.emissive.setHex(warm ? 0xbe123c : 0x0369a1); h.lm.emissiveIntensity = 0.85;
+          h.aura.material.opacity = 0.65;
+        } else {
+          h.hm.color.setHex(0xd6b19a); h.hm.emissive.setHex(0); h.hm.emissiveIntensity = 0;
+          h.tm.color.setHex(0x2563eb); h.tm.emissive.setHex(0); h.tm.emissiveIntensity = 0;
+          h.lm.color.setHex(0x334155); h.lm.emissive.setHex(0); h.lm.emissiveIntensity = 0;
+          h.aura.material.opacity = 0.25;
+        }
+      });
+    }
+
+    function addPin(t) {
+      if (pins[t.id]) return;
+      const col = t.priority==="P1" ? 0xef4444 : t.priority==="P2" ? 0x38bdf8 : 0xf59e0b;
+      const g = new THREE.Group();
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08,0.08,4.2,8), new THREE.MeshBasicMaterial({ color: col })); pole.position.y = 2.1; g.add(pole);
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.55,14,14), new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.75 })); orb.position.y = 4.3; g.add(orb);
+      g.position.set(t.x, t.surfaceY, t.z); pinGroup.add(g); pins[t.id] = g;
+    }
+
+    function resetSim() {
+      buildWorld();
+      $("btn-scn-plane").className = "btn px-2.5 py-1 rounded font-medium " + (scnKey==="plane"?"bg-cyan-600 text-white":"bg-slate-800 text-slate-300");
+      $("btn-scn-collapse").className = "btn px-2.5 py-1 rounded font-medium " + (scnKey==="collapse"?"bg-cyan-600 text-white":"bg-slate-800 text-slate-300");
+      simTime = 0; missionState = "SCAN"; dronePos = { x: scenario.home.x, y: 11, z: scenario.home.z };
+      droneYaw = 0; wpIndex = 1; activeTarget = null; lastInspected = null; stateTimer = 0;
+      podDropDist = 0; podTargetDrop = 0; rotorsActive = true; battery = 96; solarCharging = true;
+      networkLost = false; gpsLost = false; lowBatt = false; tripleLost = false; disconnectElapsed = 0;
+      buffered = 0; sent = 0; dispatchFlash = 0; breadcrumbs = [{ ...dronePos }]; discovered = {}; cGeo.setDrawRange(0, 0);
+      uwbRings.forEach(r => r.visible = false);
+      $("alert-banner").classList.add("hidden"); $("event-log").innerHTML = "";
+      $("btn-triple-loss").textContent = "Triple-Loss Protocol";
+      log(`Loaded ${scenario.name} (${scenario.targets.length} targets).`, "text-cyan-300");
+      log("Detachable vibration-isolated pod armed. Auto Triple-Loss at ≤15% batt.", "text-emerald-300");
+    }
+
+    function moveTo(tgt, spd, dt) {
+      const dx = tgt.x - dronePos.x, dy = tgt.y - dronePos.y, dz = tgt.z - dronePos.z;
+      const d = Math.hypot(dx, dy, dz);
+      if (d < 0.06) return true;
+      const st = Math.min(d, spd * dt);
+      dronePos.x += dx/d*st; dronePos.y += dy/d*st; dronePos.z += dz/d*st;
+      if (Math.hypot(dx, dz) > 0.2) droneYaw = Math.atan2(-dx, -dz);
+      return d <= st + 0.08;
+    }
+
+    function pushCrumb() {
+      const last = breadcrumbs[breadcrumbs.length - 1];
+      if (!last || Math.hypot(dronePos.x-last.x, dronePos.y-last.y, dronePos.z-last.z) > 1.0) {
+        if (breadcrumbs.length < MAX_C) {
+          breadcrumbs.push({ ...dronePos });
+          const i = breadcrumbs.length - 1;
+          cPos[i*3] = dronePos.x; cPos[i*3+1] = dronePos.y; cPos[i*3+2] = dronePos.z;
+          cGeo.attributes.position.needsUpdate = true; cGeo.setDrawRange(0, breadcrumbs.length);
+        }
+      }
+    }
+
+    function record(t, skippedPod = false) {
+      const thS = (t.tempC >= 30 && t.tempC <= 38) ? 35 : (skippedPod ? 5 : 15);
+      const rS = skippedPod ? 0 : (t.rgbVisible ? 25 : 0);
+      const uS = (!skippedPod && t.hasBreathing) ? 40 : 0;
+      const conf = skippedPod ? 12 : Math.min(99, thS + rS + uS);
+
+      discovered[t.id] = {
+        id: t.id, label: t.label, temp_c: t.tempC,
+        priority: skippedPod ? "P3" : t.priority,
+        human_probability: skippedPod ? "LOW" : (conf >= 75 ? "HIGH" : "MEDIUM"),
+        inspection_mode: skippedPod ? "AERIAL_HOVER_ONLY" : "TETHERED_POD_ISOLATED",
+        pod_deployed: !skippedPod,
+        depth_m: t.depthM,
+        vibration_g: skippedPod ? 0.68 : 0.03,
+        snr_pct: skippedPod ? 26 : 96,
+        uwb_status: skippedPod ? "SKIPPED (HEAT ABNORMAL)" : (t.hasBreathing ? "CONFIRMED_CLEAN" : "NO_PULSE"),
+        confidence_pct: conf, uwb_rpm: skippedPod ? 0 : t.rpm,
+        dispatch_status: (!skippedPod && t.hasBreathing) ? "RESCUE_TEAM_NOTIFIED" : "NO_DISPATCH",
+        coords: { x: +t.x.toFixed(1), y: +t.surfaceY.toFixed(1), z: +t.z.toFixed(1) }
+      };
+      addPin(t);
+      lastInspected = { ...t, skippedPod, conf };
+
+      if (skippedPod) {
+        const msg = `[AIR CHECK] ${t.id} (${t.tempC}°C) abnormal heat — chances of human LOW. Pod kept stowed, P3 logged.`;
+        if (networkLost) { buffered++; log(msg + " (buffered)", "text-amber-300"); }
+        else { sent++; log(msg, "text-amber-300"); }
+      } else {
+        dispatchFlash = 3.2;
+        const msg = `[DISPATCH] ${t.priority} ${t.id} (${t.rpm} BPM, depth ${t.depthM}m, ${conf}% conf, vib 0.03g) → Rescue notified!`;
+        if (networkLost) { buffered++; log(msg + " (buffered)", "text-amber-300"); }
+        else { sent++; log(msg, t.priority==="P1" ? "text-emerald-300" : "text-cyan-300"); }
+      }
+    }
+
+    function step(rawDt) {
+      const dt = Math.min(rawDt, 0.05) * simSpeed;
+      if (!running) return;
+      simTime += dt;
+      if (dispatchFlash > 0) dispatchFlash = Math.max(0, dispatchFlash - dt);
+
+      // Top solar panel trickle-charge offset
+      const sunFactor = (scenario && scenario.sunFactor != null) ? scenario.sunFactor : 0.5;
+      solarCharging = battery < 100 && sunFactor > 0.1;
+      // Realistic trickle only: tiny in-flight offset, modest standby recovery on ground
+      const solarChargeRate = rotorsActive ? (0.015 * sunFactor) : (0.04 * sunFactor);
+      const drainRate = rotorsActive ? 0.34 : 0.0;
+      const coldMult = (scenario && scenario.coldBattMultiplier) ? scenario.coldBattMultiplier : 1.0;
+      battery = Math.max(0, Math.min(100, battery + (solarChargeRate - drainRate * coldMult) * dt));
+      solarMat.emissiveIntensity = solarCharging ? (0.28 + Math.sin(simTime * 4.5) * 0.14) : 0.0;
+
+      // Auto-trigger Triple-Loss Protocol at <= 15%
+      if (battery <= 0 && missionState !== "EMERGENCY_LANDED") {
+        battery = 0;
+        rotorsActive = false;
+        podTargetDrop = 0;
+        missionState = "EMERGENCY_LANDED";
+        $("alert-banner").classList.remove("hidden");
+        $("alert-text").textContent = "BATTERY 0% — EMERGENCY LANDING (ROTORS OFF)";
+        log("Battery depleted — descending to ground with rotors cut.", "text-red-400");
+        saveState();
+      }
+      if (missionState === "EMERGENCY_LANDED") {
+        rotorsActive = false;
+        dronePos.y = Math.max(0.4, dronePos.y - dt * 3.0);
+        if (dronePos.y <= 0.41) {
+          $("alert-text").textContent = "BATTERY 0% — EMERGENCY LANDED (ON GROUND)";
+        }
+      }
+      if (battery <= 15 && !tripleLost && missionState !== "LANDED_HOME" && missionState !== "EMERGENCY_LANDED") {
+        activateTripleLoss("AUTO TRIPLE-LOSS (BATT ≤15%)");
+      }
+
+      if (networkLost && missionState !== "LANDED_HOME") {
+        disconnectElapsed += dt * 4.5;
+        if (disconnectElapsed < 15) missionState = "BUFFER";
+        else if (disconnectElapsed < 45) missionState = "CLIMB";
+        else missionState = "SMART_RTH";
+      }
+
+      // Dynamic winch movement
+      podDropDist += (podTargetDrop - podDropDist) * Math.min(1, dt * 3.8);
+
+      // Mission State Machine
+      if (missionState === "CLIMB") {
+        rotorsActive = true; podTargetDrop = 0;
+        moveTo({ x: dronePos.x, y: 20, z: dronePos.z }, 5, dt);
+      } else if (missionState === "SMART_RTH") {
+        rotorsActive = true; podTargetDrop = 0; activeTarget = null;
+        if (breadcrumbs.length > 1) {
+          const p = breadcrumbs[breadcrumbs.length - 1];
+          if (moveTo({ x: p.x, y: Math.max(p.y, 10), z: p.z }, 8.5, dt)) { breadcrumbs.pop(); cGeo.setDrawRange(0, breadcrumbs.length); }
+        } else if (moveTo({ x: scenario.home.x, y: 1, z: scenario.home.z }, 5, dt)) {
+          missionState = "LANDED_HOME"; rotorsActive = false;
+          log("SMART-RTH complete — landed safely. Solar charging!", "text-emerald-300");
+        }
+      } else if (missionState === "SCAN" || missionState === "BUFFER") {
+        rotorsActive = true; podTargetDrop = 0;
+        const wp = scenario.waypoints[wpIndex];
+        const arr = moveTo({ x: wp.x, y: 11, z: wp.z }, 6.4, dt); pushCrumb();
+        const found = scenario.targets.find(t => !discovered[t.id] && Math.hypot(dronePos.x-t.x, dronePos.z-t.z) < 7.0);
+        if (found) {
+          activeTarget = found;
+          if (!isHumanTempPlausible(found.tempC)) {
+            lastInspected = { ...found, skippedPod: true };
+            missionState = "FLY_OVER_CHECK";
+            log(`[THERMAL LOCK] Abnormal heat ${found.id} (${found.tempC}°C). Hover check only — NO pod drop / NO land.`, "text-amber-300");
+          } else {
+            lastInspected = { ...found, skippedPod: false };
+            missionState = "FLY_TO_HOVER";
+            log(`[HEAT LOCK] Plausible human signature ${found.id} (${found.tempC}°C). Moving to hover above target.`, "text-cyan-300");
+          }
+        } else if (arr) {
+          wpIndex = (wpIndex + 1) % scenario.waypoints.length;
+        }
+      } else if (missionState === "FLY_OVER_CHECK" && activeTarget) {
+        rotorsActive = true; podTargetDrop = 0; pushCrumb();
+        const safeAlt = Math.max(8.5, activeTarget.surfaceY + 6.5);
+        if (moveTo({ x: activeTarget.x, y: safeAlt, z: activeTarget.z }, 6.5, dt)) {
+          missionState = "AIR_VERIFY"; stateTimer = 0;
+          log(`[AIR VERIFY] Checking ${activeTarget.id} from ${safeAlt.toFixed(1)}m safe hover...`, "text-amber-300");
+        }
+      } else if (missionState === "AIR_VERIFY" && activeTarget) {
+        rotorsActive = true; podTargetDrop = 0; stateTimer += dt;
+        if (stateTimer > 1.6) {
+          record(activeTarget, true);
+          activeTarget = null;
+          missionState = networkLost ? "BUFFER" : "SCAN";
+        }
+      } else if (missionState === "FLY_TO_HOVER" && activeTarget) {
+        rotorsActive = true; podTargetDrop = 0; pushCrumb();
+        const hoverY = Math.max(6.8, activeTarget.surfaceY + 5.2);
+        if (moveTo({ x: activeTarget.x, y: hoverY, z: activeTarget.z }, 6.2, dt)) {
+          missionState = "POD_DEPLOY"; stateTimer = 0;
+          log(`[WINCH] Hovering at ${hoverY.toFixed(1)}m — lowering vibration-isolated pod onto ${activeTarget.id}.`, "text-sky-300");
+        }
+      } else if (missionState === "POD_DEPLOY" && activeTarget) {
+        rotorsActive = true; stateTimer += dt;
+        const desiredDrop = Math.max(0.8, (dronePos.y - activeTarget.surfaceY) - 0.85);
+        podTargetDrop = desiredDrop;
+        if (Math.abs(podDropDist - desiredDrop) < 0.25 && stateTimer > 0.7) {
+          missionState = "POD_ISOLATED_SCAN"; stateTimer = 0;
+          log(`[ISOLATED] Pod decoupled (vib 0.03g, SNR 96%). Scanning XeThru X4M200 vital pulse...`, "text-emerald-300");
+        }
+      } else if (missionState === "POD_ISOLATED_SCAN" && activeTarget) {
+        rotorsActive = true; stateTimer += dt;
+        if (stateTimer > 2.4) {
+          record(activeTarget, false);
+          podTargetDrop = 0;
+          missionState = "POD_RETRACT"; stateTimer = 0;
+          log(`[RETRACT] Winching sensor pod back to airframe.`, "text-slate-300");
+        }
+      } else if (missionState === "POD_RETRACT") {
+        rotorsActive = true; podTargetDrop = 0; stateTimer += dt;
+        if (podDropDist < 0.2 && stateTimer > 0.6) {
+          activeTarget = null;
+          missionState = networkLost ? "BUFFER" : "SCAN";
+        }
+      }
+
+      // Vibration & SNR physics model
+      const isIsolated = missionState === "POD_ISOLATED_SCAN";
+      const isDeploying = missionState === "POD_DEPLOY" || missionState === "POD_RETRACT";
+      airframeVibG = rotorsActive ? (0.62 + Math.sin(simTime * 19) * 0.09) : 0.02;
+      podVibG = isIsolated ? (0.03 + Math.sin(simTime * 3.5) * 0.006)
+        : isDeploying ? (0.18 + Math.sin(simTime * 9) * 0.04)
+        : airframeVibG;
+      snrPct = isIsolated ? Math.round(95 + Math.sin(simTime * 2) * 2)
+        : isDeploying ? 62
+        : 26;
+
+      // Update drone mesh (subtle hover vibration)
+      const vibAmp = rotorsActive ? 0.09 : 0;
+      drone.position.set(
+        dronePos.x + Math.sin(simTime * 27) * vibAmp * 0.25,
+        dronePos.y + Math.sin(simTime * 6.5) * vibAmp,
+        dronePos.z + Math.cos(simTime * 23) * vibAmp * 0.25
+      );
+      drone.rotation.y = droneYaw;
+      if (rotorsActive) rotors.forEach((b, i) => b.rotation.y += (i%2 ? -1 : 1) * dt * 28);
+      if (isDeploying) winchDrum.rotation.x += dt * (missionState === "POD_DEPLOY" ? 6 : -6);
+
+      // Wide thermal cone (drone)
+      cone.visible = rotorsActive && !isIsolated;
+      cone.material.color.setHex(
+        missionState === "SMART_RTH" ? 0xf87171 :
+        (missionState === "FLY_OVER_CHECK" || missionState === "AIR_VERIFY") ? 0xf59e0b :
+        0x22d3ee
+      );
+
+      // Detached pod & tether cable position (decoupled from drone high-freq jitter when isolated!)
+      const podX = isIsolated ? activeTarget.x : drone.position.x;
+      const podZ = isIsolated ? activeTarget.z : drone.position.z;
+      const podY = drone.position.y - 0.56 - podDropDist;
+      podGroup.position.set(podX, podY + (isIsolated ? Math.sin(simTime * 2.2) * 0.015 : 0), podZ);
+      podGroup.rotation.y = droneYaw;
+      podCone.visible = isIsolated || missionState === "POD_DEPLOY";
+      podDome.material.emissive.setHex(isIsolated ? 0x10b981 : 0x0ea5e9);
+      podDome.material.emissiveIntensity = isIsolated ? (0.6 + Math.sin(simTime * 6) * 0.25) : 0.3;
+      podLed.material.color.setHex(isIsolated ? 0x34d399 : 0x22d3ee);
+
+      // Update tether line vertices
+      const tp = tetherGeo.attributes.position.array;
+      tp[0] = drone.position.x; tp[1] = drone.position.y - 0.28; tp[2] = drone.position.z;
+      tp[3] = podX; tp[4] = podY + 0.32; tp[5] = podZ;
+      tetherGeo.attributes.position.needsUpdate = true;
+      tetherLine.visible = podDropDist > 0.08;
+
+      // UWB pulsing rings radiate from the detached pod
+      const showUwb = isIsolated && activeTarget;
+      uwbRings.forEach((r, i) => {
+        r.visible = Boolean(showUwb);
+        if (showUwb) {
+          const p = (simTime * 1.15 + i/3) % 1;
+          r.position.set(podX, Math.max(activeTarget.humanY + 0.05, podY - 0.25 - p * (podY - activeTarget.humanY)), podZ);
+          r.scale.setScalar(0.65 + p * 2.1); r.material.opacity = (1 - p) * 0.85;
+        }
+      });
+
+      fires.forEach(f => {
+        f.core.scale.setScalar(0.85 + Math.random()*0.25);
+        f.smoke.forEach(s => { const p = (simTime*0.28 + s.userData.p) % 1; s.position.set(Math.sin(p*6)*0.6, 1.5+p*6, Math.cos(p*5)*0.6); s.material.opacity = (1-p)*0.4; });
+      });
+
+      // Camera modes
+      if (camMode === "follow") {
+        camera.position.lerp(new THREE.Vector3(dronePos.x+12, dronePos.y+9, dronePos.z+13), 0.08);
+        camera.lookAt(dronePos.x, dronePos.y - 1.8, dronePos.z);
+      } else if (camMode === "pod") {
+        const focusY = (podY + dronePos.y) * 0.5;
+        camera.position.lerp(new THREE.Vector3(podX + 6.2, focusY + 2.2, podZ + 6.8), 0.1);
+        camera.lookAt(podX, podY + 0.4, podZ);
+      } else if (camMode === "top") {
+        camera.position.lerp(new THREE.Vector3(0, orbit.radius*1.05, 0.1), 0.08);
+        camera.lookAt(0, 0, 0);
+      } else {
+        camera.position.lerp(new THREE.Vector3(
+          Math.sin(orbit.theta)*Math.sin(orbit.phi)*orbit.radius,
+          Math.max(5, Math.cos(orbit.phi)*orbit.radius),
+          Math.cos(orbit.theta)*Math.sin(orbit.phi)*orbit.radius
+        ), 0.12);
+        camera.lookAt(0, 2, 0);
+      }
+    }
+
+    function drawSilhouette(ctx, cx, cy, sc, thermal) {
+      ctx.save(); ctx.translate(cx, cy); ctx.rotate(-0.3); ctx.scale(sc, sc);
+      const body = (c, p=0) => {
+        ctx.fillStyle = c; ctx.strokeStyle = c; ctx.lineCap = "round";
+        ctx.beginPath(); ctx.arc(0,-24,7+p,0,Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.roundRect(-9-p,-16-p,18+p*2,28+p*2,6); ctx.fill();
+        ctx.lineWidth = 5.5+p*2; ctx.beginPath(); ctx.moveTo(-8,-10); ctx.lineTo(-18,5); ctx.moveTo(8,-10); ctx.lineTo(17,7); ctx.moveTo(-4,11); ctx.lineTo(-9,30); ctx.moveTo(4,11); ctx.lineTo(12,28); ctx.stroke();
+      };
+      if (thermal) { body("rgba(190,24,93,0.5)",8); body("rgba(249,115,22,0.85)",4); body("#fde047",0); ctx.fillStyle="#fff"; ctx.beginPath(); ctx.arc(0,-24,4,0,Math.PI*2); ctx.fill(); }
+      else { body("#2563eb",0); ctx.fillStyle="#d6b19a"; ctx.beginPath(); ctx.arc(0,-24,6,0,Math.PI*2); ctx.fill(); }
+      ctx.restore();
+    }
+
+    let uwbPh = 0;
+    function drawPanels() {
+      // DUAL-CHANNEL UWB OSCILLOSCOPE (Raw Drone Noisy vs Isolated Pod Clean)
+      const uw = uwbC.width, uh = uwbC.height;
+      uwbX.fillStyle = "#050a14"; uwbX.fillRect(0, 0, uw, uh);
+      // Grid lines
+      uwbX.strokeStyle = "rgba(56,189,248,0.08)"; uwbX.lineWidth = 1;
+      for (let gx = 0; gx < uw; gx += 28) { uwbX.beginPath(); uwbX.moveTo(gx,0); uwbX.lineTo(gx,uh); uwbX.stroke(); }
+      uwbX.beginPath(); uwbX.moveTo(0,uh/2); uwbX.lineTo(uw,uh/2); uwbX.stroke();
+
+      const iso = missionState === "POD_ISOLATED_SCAN";
+      const breath = iso && activeTarget && activeTarget.hasBreathing;
+      uwbPh += 0.055 * simSpeed;
+
+      // Channel 1: Raw drone airframe signal (always noisy when rotors spin)
+      uwbX.beginPath(); uwbX.lineWidth = 1.25; uwbX.setLineDash([4, 3]); uwbX.strokeStyle = "rgba(245,158,11,0.62)";
+      for (let x = 0; x < uw; x++) {
+        const t = x/uw;
+        const raw = Math.sin(t*85 - uwbPh*5.5)*0.32 + (Math.sin(t*170 + uwbPh*9)*0.18) + (Math.random()-0.5)*0.22;
+        const y = uh/2 - raw*(uh*0.36);
+        x===0 ? uwbX.moveTo(x,y) : uwbX.lineTo(x,y);
+      }
+      uwbX.stroke(); uwbX.setLineDash([]);
+
+      // Channel 2: Clean isolated pod signal
+      if (iso) {
+        uwbX.beginPath(); uwbX.lineWidth = 2.4; uwbX.strokeStyle = breath ? "#22d3ee" : "#f59e0b";
+        for (let x = 0; x < uw; x++) {
+          const t = x/uw;
+          const v = breath ? Math.sin(t*15 - uwbPh*1.45)*0.56 : (Math.random()-0.5)*0.07;
+          const y = uh/2 - v*(uh*0.36);
+          x===0 ? uwbX.moveTo(x,y) : uwbX.lineTo(x,y);
+        }
+        uwbX.stroke();
+      }
+      $("uwb-status").textContent = breath ? "POD ISOLATED • CLEAN" : iso ? "NO BREATH" : (missionState==="POD_DEPLOY" ? "DEPLOYING POD..." : missionState==="AIR_VERIFY" ? "SKIPPED (HEAT)" : "AIRFRAME NOISY");
+      $("uwb-status").className = "mono text-[10px] px-1.5 py-0.5 rounded " + (breath ? "bg-emerald-500/20 text-emerald-300" : iso ? "bg-sky-500/20 text-sky-300" : "bg-amber-500/20 text-amber-300");
+      $("uwb-rpm").textContent = breath ? `BPM: ${activeTarget.rpm}` : "BPM: --";
+      $("uwb-vib-cmp").textContent = `Airframe: ${airframeVibG.toFixed(2)}g | Pod: ${iso ? podVibG.toFixed(2)+"g (ISOLATED)" : (podDropDist>0.2 ? podVibG.toFixed(2)+"g" : "STOWED")}`;
+
+      // DUAL CAMERAS (RGB + LWIR Thermal)
+      const tgt = activeTarget || scenario.targets.find(t => Math.hypot(dronePos.x-t.x, dronePos.z-t.z) < 8.5);
+      const rw = rgbC.width, rh = rgbC.height, tw = thC.width, th = thC.height;
+      rgbX.fillStyle = "#263029"; rgbX.fillRect(0,0,rw,rh);
+      thX.fillStyle = "#0e0629"; thX.fillRect(0,0,tw,th);
+      if (tgt) {
+        if (tgt.rgbVisible) {
+          drawSilhouette(rgbX, rw/2, rh/2, Math.min(rw,rh)/105, false);
+          rgbX.strokeStyle="#34d399"; rgbX.lineWidth=2; rgbX.strokeRect(rw*0.28,rh*0.16,rw*0.44,rh*0.68);
+          rgbX.fillStyle="#6ee7b7"; rgbX.font="bold 10px monospace"; rgbX.fillText("YOLO: person 0.92", rw*0.25, rh*0.14);
+        } else {
+          rgbX.fillStyle="#cbd5e1"; rgbX.font="bold 10px monospace";
+          rgbX.fillText(tgt.tempC>100 ? "FIRE — AIR CHECK" : "OCCLUDED RUBBLE", rw*0.16, rh*0.5);
+        }
+
+        if (tgt.tempC > 100) {
+          thX.fillStyle = $("chk-fire").checked ? "rgba(249,115,22,0.35)" : "#ffffff";
+          thX.beginPath(); thX.arc(tw/2, th/2, Math.min(tw,th)*0.26, 0, Math.PI*2); thX.fill();
+          thX.fillStyle="#fdba74"; thX.font="bold 10px monospace"; thX.fillText(`${tgt.tempC}°C LOW HUMAN`, tw*0.14, th*0.15);
+        } else if (tgt.tempC >= 30 && tgt.tempC <= 38 && $("chk-human").checked) {
+          drawSilhouette(thX, tw/2, th/2, Math.min(tw,th)/105, true);
+          thX.strokeStyle="#fde047"; thX.lineWidth=2; thX.strokeRect(tw*0.28,th*0.16,tw*0.44,th*0.68);
+          thX.fillStyle="#fef08a"; thX.font="bold 10px monospace"; thX.fillText(`${tgt.tempC}°C HUMAN`, tw*0.28, th*0.14);
+        } else if (!isHumanTempPlausible(tgt.tempC)) {
+          thX.fillStyle = "rgba(236,72,153,0.45)";
+          thX.beginPath(); thX.arc(tw/2, th/2, Math.min(tw,th)*0.24, 0, Math.PI*2); thX.fill();
+          thX.fillStyle="#f9a8d4"; thX.font="bold 10px monospace"; thX.fillText(`${tgt.tempC}°C LOW HUMAN`, tw*0.14, th*0.15);
+        } else {
+          thX.fillStyle = "rgba(56,189,248,0.4)";
+          thX.beginPath(); thX.arc(tw/2, th/2, Math.min(tw,th)*0.24, 0, Math.PI*2); thX.fill();
+          thX.fillStyle="#7dd3fc"; thX.font="bold 10px monospace"; thX.fillText(`${tgt.tempC}°C TRAPPED`, tw*0.2, th*0.15);
+        }
+      }
+
+      // 3D LiDAR Point-Cloud Map (Drag to Spin) + Tethered Pod Marker
+      const mw = mapC.width, mh = mapC.height;
+      mapX.fillStyle = "#050a14"; mapX.fillRect(0, 0, mw, mh);
+      const cy = Math.cos(mapRot.yaw), sy = Math.sin(mapRot.yaw);
+      const cp = Math.cos(mapRot.pitch), sp = Math.sin(mapRot.pitch);
+      const sc = Math.min(mw, mh) / 48;
+      const proj = (x, y, z) => {
+        const rx = x * cy - z * sy;
+        const rz = x * sy + z * cy;
+        const ry = y * cp - rz * sp;
+        return [mw / 2 + rx * sc, mh * 0.62 - ry * sc];
+      };
+
+      mapX.strokeStyle = "rgba(56,189,248,0.14)"; mapX.lineWidth = 1;
+      for (let g = -20; g <= 20; g += 8) {
+        const [a, b] = proj(g, 0, -20), [c, d] = proj(g, 0, 20);
+        mapX.beginPath(); mapX.moveTo(a, b); mapX.lineTo(c, d); mapX.stroke();
+        const [e, f] = proj(-20, 0, g), [i, j] = proj(20, 0, g);
+        mapX.beginPath(); mapX.moveTo(e, f); mapX.lineTo(i, j); mapX.stroke();
+      }
+
+      scenario.obstacles.forEach(o => {
+        const corners = [
+          proj(o.x-o.w/2, 0, o.z-o.d/2), proj(o.x+o.w/2, 0, o.z-o.d/2),
+          proj(o.x+o.w/2, 0, o.z+o.d/2), proj(o.x-o.w/2, 0, o.z+o.d/2),
+          proj(o.x-o.w/2, o.h, o.z-o.d/2), proj(o.x+o.w/2, o.h, o.z-o.d/2),
+          proj(o.x+o.w/2, o.h, o.z+o.d/2), proj(o.x-o.w/2, o.h, o.z+o.d/2)
+        ];
+        mapX.strokeStyle = "rgba(148,163,184,0.38)";
+        mapX.beginPath();
+        for (let k = 0; k < 4; k++) {
+          const nk = (k + 1) % 4;
+          mapX.moveTo(corners[k][0], corners[k][1]); mapX.lineTo(corners[nk][0], corners[nk][1]);
+          mapX.moveTo(corners[k+4][0], corners[k+4][1]); mapX.lineTo(corners[nk+4][0], corners[nk+4][1]);
+          mapX.moveTo(corners[k][0], corners[k][1]); mapX.lineTo(corners[k+4][0], corners[k+4][1]);
+        }
+        mapX.stroke();
+        mapX.fillStyle = "rgba(56,189,248,0.65)";
+        for (let dx = -o.w/2; dx <= o.w/2; dx += 2.2) {
+          for (let dz = -o.d/2; dz <= o.d/2; dz += 2.2) {
+            const [px, py] = proj(o.x + dx, o.h, o.z + dz);
+            mapX.fillRect(px - 0.8, py - 0.8, 1.8, 1.8);
+          }
+        }
+      });
+
+      if (breadcrumbs.length > 1) {
+        mapX.strokeStyle = missionState === "SMART_RTH" ? "#f87171" : "#38bdf8";
+        mapX.lineWidth = 1.6; mapX.beginPath();
+        breadcrumbs.forEach((b, i) => {
+          const [px, py] = proj(b.x, b.y, b.z);
+          i === 0 ? mapX.moveTo(px, py) : mapX.lineTo(px, py);
+        });
+        mapX.stroke();
+      }
+
+      Object.values(discovered).forEach(d => {
+        const col = d.priority === "P1" ? "#ef4444" : d.priority === "P2" ? "#38bdf8" : "#f59e0b";
+        const [bx, by] = proj(d.coords.x, 0, d.coords.z);
+        const [tx, ty] = proj(d.coords.x, d.coords.y + 4.2, d.coords.z);
+        mapX.strokeStyle = col; mapX.lineWidth = 1.4;
+        mapX.beginPath(); mapX.moveTo(bx, by); mapX.lineTo(tx, ty); mapX.stroke();
+        mapX.fillStyle = col; mapX.beginPath(); mapX.arc(tx, ty, 3.8, 0, Math.PI * 2); mapX.fill();
+        mapX.font = "bold 8px monospace"; mapX.fillText(d.priority, tx + 5, ty + 3);
+      });
+
+      const [dbx, dby] = proj(dronePos.x, 0, dronePos.z);
+      const [dtx, dty] = proj(dronePos.x, dronePos.y, dronePos.z);
+      mapX.strokeStyle = "rgba(34,211,238,0.45)"; mapX.setLineDash([2, 2]);
+      mapX.beginPath(); mapX.moveTo(dbx, dby); mapX.lineTo(dtx, dty); mapX.stroke(); mapX.setLineDash([]);
+      if (podDropDist > 0.25) {
+        const [px, py] = proj(podGroup.position.x, podGroup.position.y, podGroup.position.z);
+        mapX.strokeStyle = "#94a3b8"; mapX.lineWidth = 1.5;
+        mapX.beginPath(); mapX.moveTo(dtx, dty); mapX.lineTo(px, py); mapX.stroke();
+        mapX.fillStyle = "#10b981"; mapX.beginPath(); mapX.arc(px, py, 3.2, 0, Math.PI * 2); mapX.fill();
+      }
+      mapX.fillStyle = "#22d3ee"; mapX.beginPath(); mapX.arc(dtx, dty, 4.2, 0, Math.PI * 2); mapX.fill();
+    }
+
+    function setStage(id, active, done) {
+      const el = $(id);
+      if (active) el.className = "stage-pill px-2 py-0.5 rounded bg-cyan-500/25 text-cyan-200 border border-cyan-400 font-semibold";
+      else if (done) el.className = "stage-pill px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40";
+      else el.className = "stage-pill px-2 py-0.5 rounded bg-slate-900 text-slate-500 border border-slate-800";
+    }
+
+    function updateMultiVictimPanel() {
+      const targets = scenario.targets || [];
+      const detections = Object.values(discovered || {});
+      const humanLabels = new Set(["human_alive", "deep_breathing"]);
+      const candidates = detections.filter(d => humanLabels.has(d.label) && d.human_probability !== "LOW");
+      const hazards = detections.filter(d => !humanLabels.has(d.label) || d.human_probability === "LOW");
+      const high = candidates.filter(d => Number(d.confidence_pct || 0) >= 75);
+      const idFor = (d, i) => `P${i + 1}`;
+      const ordered = candidates.slice().sort((a,b) => {
+        const pa = a.priority === "P1" ? 0 : a.priority === "P2" ? 1 : 2;
+        const pb = b.priority === "P1" ? 0 : b.priority === "P2" ? 1 : 2;
+        return pa - pb;
+      });
+      $("mv-total").textContent = targets.length;
+      $("mv-candidates").textContent = candidates.length;
+      $("mv-high").textContent = high.length;
+      $("mv-hazards").textContent = hazards.length;
+      $("mv-engine-status").textContent = running ? "ENGINE: SCANNING" : "ENGINE: PAUSED";
+      const tbody = $("mv-rows");
+      if (!ordered.length && !hazards.length) {
+        tbody.innerHTML = `<tr><td colspan="5" class="p-3 text-center text-slate-500">Waiting for simulated detections…</td></tr>`;
+      } else {
+        const rows = ordered.map((d, i) => {
+          const conf = Math.max(0, Math.min(99, Number(d.confidence_pct || 0)));
+          const zone = d.coords ? `X ${d.coords.x}, Z ${d.coords.z}` : "Zone pending";
+          const fusion = d.pod_deployed ? "Thermal + RGB + Pod" : "Thermal / aerial";
+          const status = d.dispatch_status === "RESCUE_TEAM_NOTIFIED" ? "Rescue notified" : "Needs verification";
+          const badge = d.priority === "P1" ? "text-red-300" : "text-sky-300";
+          return `<tr><td class="p-1.5 mono font-bold ${badge}">${idFor(d,i)}</td><td class="p-1.5 text-slate-200">${escapeHTML(d.id)}<div class="text-[9px] text-slate-500">${zone}</div></td><td class="p-1.5 text-slate-300">${fusion}</td><td class="p-1.5 mono text-emerald-300">${conf}%</td><td class="p-1.5 text-slate-300">${status}</td></tr>`;
+        });
+        hazards.forEach((d, i) => rows.push(`<tr><td class="p-1.5 mono font-bold text-amber-300">H${i+1}</td><td class="p-1.5 text-slate-300">${escapeHTML(d.id)}<div class="text-[9px] text-slate-500">Non-human / uncertain signature</div></td><td class="p-1.5 text-slate-400">Thermal anomaly</td><td class="p-1.5 mono text-amber-300">${Number(d.confidence_pct || 0)}%</td><td class="p-1.5 text-amber-300">Verify — not a victim</td></tr>`));
+        tbody.innerHTML = rows.join("");
+      }
+      $("mv-summary").textContent = candidates.length
+        ? `${candidates.length} potential human signature(s) logged. IDs are assigned for this simulation only; field teams must verify each location.`
+        : "No potential human signatures logged yet. The drone simulation will populate this register during inspection.";
+    }
+
+    function escapeHTML(value) {
+      return String(value ?? "").replace(/[&<>"']/g, ch => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[ch]));
+    }
+
+    function updateUI() {
+      $("hud-state").textContent = missionState;
+      if ($("flight-phase")) {
+        const phaseLabel = missionState === "SMART_RTH" ? "RETURNING HOME" : missionState === "LANDED_HOME" ? "LANDED / SAFE" : missionState.includes("POD") ? "VICTIM ASSESSMENT" : missionState.includes("VERIFY") ? "VERIFYING TARGET" : "AUTO SEARCH";
+        $("flight-phase").textContent = phaseLabel;
+        $("flight-alt").textContent = `${dronePos.y.toFixed(1)} m`;
+        $("flight-batt").textContent = `${Math.round(battery)}%`;
+        const done = Object.keys(discovered).length;
+        $("flight-progress").textContent = `${Math.round(done / Math.max(1, scenario.targets.length) * 100)}%`;
+      }
+      $("hud-alt").textContent = `${dronePos.y.toFixed(1)}m`;
+      $("hud-rotors").textContent = rotorsActive ? "ON" : "OFF";
+      $("hud-link").textContent = networkLost ? "0%" : "98%";
+      $("hud-batt").textContent = `${Math.round(battery)}%`;
+      $("hud-batt").className = battery <= 15 ? "text-red-400" : battery <= 35 ? "text-amber-300" : "text-emerald-300";
+      $("solar-badge").classList.toggle("hidden", !solarCharging);
+
+      const podLabel = missionState === "POD_ISOLATED_SCAN" ? "ISOLATED" : missionState === "POD_DEPLOY" ? "LOWERING" : missionState === "POD_RETRACT" ? "WINCHING" : "STOWED";
+      $("hud-pod").textContent = podLabel;
+      $("hud-pod").className = podLabel === "ISOLATED" ? "text-emerald-300" : podLabel === "STOWED" ? "text-slate-300" : "text-sky-300";
+      $("hud-vib").textContent = `${podVibG.toFixed(2)}g`;
+      $("hud-vib").className = podVibG < 0.08 ? "text-emerald-300" : podVibG < 0.28 ? "text-sky-300" : "text-amber-300";
+      $("hud-snr").textContent = `${snrPct}%`;
+      $("hud-snr").className = snrPct >= 85 ? "text-emerald-300" : snrPct >= 50 ? "text-sky-300" : "text-red-300";
+
+      $("dispatch-badge").classList.toggle("hidden", dispatchFlash <= 0);
+      $("pkt-sent").textContent = `Sent: ${sent}`;
+      $("alert-timer").textContent = `Disconnect: ${Math.floor(disconnectElapsed)}s`;
+      $("alert-buf").textContent = `Buffered: ${buffered}`;
+      $("nav-badge").textContent = gpsLost ? "LiDAR-SLAM" : "GPS+IMU";
+      $("st-net").className = "px-1.5 py-0.5 rounded " + (networkLost ? "bg-amber-500 text-slate-950 font-bold" : "bg-slate-800 text-slate-400");
+      $("st-gps").className = "px-1.5 py-0.5 rounded " + (gpsLost ? "bg-orange-500 text-slate-950 font-bold" : "bg-slate-800 text-slate-400");
+      $("st-bat").className = "px-1.5 py-0.5 rounded " + (lowBatt ? "bg-red-500 text-white font-bold" : "bg-slate-800 text-slate-400");
+
+      // Pipeline highlight
+      const order = { SCAN:0, BUFFER:0, FLY_OVER_CHECK:1, AIR_VERIFY:1, FLY_TO_HOVER:1, POD_DEPLOY:2, POD_ISOLATED_SCAN:4, POD_RETRACT:6, SMART_RTH:0, CLIMB:0, LANDED_HOME:0 };
+      const stIdx = order[missionState] ?? 0;
+      setStage("pipe-scan", stIdx===0, stIdx>0);
+      setStage("pipe-lock", stIdx===1, stIdx>1);
+      setStage("pipe-deploy", stIdx===2, stIdx>2);
+      setStage("pipe-iso", stIdx===4, stIdx>4);
+      setStage("pipe-uwb", stIdx===4, stIdx>4);
+      setStage("pipe-fusion", stIdx===4, stIdx>4);
+      setStage("pipe-dispatch", dispatchFlash>0 || stIdx===6, false);
+
+      const list = Object.values(discovered);
+      updateMultiVictimPanel();
+      $("cnt-p1").textContent = list.filter(d => d.priority==="P1").length;
+      $("cnt-p2").textContent = list.filter(d => d.priority==="P2").length;
+      $("cnt-p3").textContent = list.filter(d => d.priority==="P3").length;
+
+      const f = activeTarget || lastInspected;
+      if (f) {
+        const skipped = Boolean(f.skippedPod) || !isHumanTempPlausible(f.tempC);
+        const thS = skipped ? 5 : ((f.tempC>=30&&f.tempC<=38)?35:15);
+        const rS = skipped ? 0 : (f.rgbVisible?25:0);
+        const uS = (!skipped && f.hasBreathing && (missionState==="POD_ISOLATED_SCAN" || discovered[f.id])) ? 40 : 0;
+        $("f-name").textContent = f.name;
+        $("f-prio").textContent = skipped ? "P3 (AIR ONLY)" : f.priority;
+        $("f-depth").textContent = f.depthM < 0 ? `${f.depthM}m` : "0.0m";
+        $("f-mode").textContent = skipped ? "AIR HOVER" : (missionState==="POD_ISOLATED_SCAN" ? "ISO POD" : "TETHERED");
+        $("f-note").textContent = skipped
+          ? (missionState==="AIR_VERIFY" || missionState==="FLY_OVER_CHECK" ? "Hovering above hazard — NO pod drop" : "Chances of human: LOW — skipped pod")
+          : (missionState==="POD_ISOLATED_SCAN" ? "Pod decoupled (0.03g) — clean vital lock" : "Plausible heat — deploying isolated pod");
+        $("f-note").className = "text-[9.5px] mono mb-1 " + (skipped ? "text-amber-300" : "text-emerald-300");
+        $("b-th").style.width = `${thS/35*100}%`; $("v-th").textContent = `${thS}/35`;
+        $("b-rgb").style.width = `${rS/25*100}%`; $("v-rgb").textContent = `${rS}/25`;
+        $("b-uwb").style.width = `${uS/40*100}%`; $("v-uwb").textContent = `${uS}/40`;
+        $("f-total").textContent = `${skipped ? 12 : Math.min(99, thS+rS+uS)}%`;
+      }
+
+      $("json-out").textContent = JSON.stringify({
+        scenario: scenario.name, state: missionState,
+        battery_pct: Math.round(battery), solar_charging: solarCharging,
+        pod_state: podLabel, pod_drop_m: +podDropDist.toFixed(2),
+        vibration_g: +podVibG.toFixed(3), snr_pct: snrPct,
+        nav: gpsLost ? "LIDAR_SLAM" : "GPS_IMU", link: !networkLost, buffered, detections: list
+      }, null, 2);
+    }
+
+
+    function drawSatHud() {
+      if (visionMode !== "sat") return;
+      const w = satHudC.width, h = satHudC.height;
+      satHudX.clearRect(0, 0, w, h);
+
+      // Update circular compass heading from camera look direction
+      const hdgDeg = ((Math.round((-orbit.theta * 180) / Math.PI) % 360) + 360) % 360;
+      const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+      $("sat-hdg").textContent = `${String(hdgDeg).padStart(3, "0")}°`;
+      $("sat-cardinal").textContent = dirs[Math.round(hdgDeg / 45) % 8];
+
+      // Subtle center reticle
+      satHudX.strokeStyle = "rgba(52,211,153,0.4)"; satHudX.lineWidth = 1;
+      satHudX.beginPath(); satHudX.arc(w / 2, h / 2, 18, 0, Math.PI * 2); satHudX.stroke();
+      satHudX.beginPath();
+      satHudX.moveTo(w / 2 - 26, h / 2); satHudX.lineTo(w / 2 - 12, h / 2);
+      satHudX.moveTo(w / 2 + 12, h / 2); satHudX.lineTo(w / 2 + 26, h / 2);
+      satHudX.moveTo(w / 2, h / 2 - 26); satHudX.lineTo(w / 2, h / 2 - 12);
+      satHudX.moveTo(w / 2, h / 2 + 12); satHudX.lineTo(w / 2, h / 2 + 26);
+      satHudX.stroke();
+
+      // Project every target into crisp color-coded bounding boxes (green/white/red/amber)
+      const v = new THREE.Vector3();
+      scenario.targets.forEach(t => {
+        v.set(t.x, t.surfaceY + 0.6, t.z).project(camera);
+        if (v.z > 1 || v.z < -1) return;
+        const sx = (v.x * 0.5 + 0.5) * w;
+        const sy = (-v.y * 0.5 + 0.5) * h;
+        if (sx < -20 || sx > w + 20 || sy < -20 || sy > h + 20) return;
+
+        const isActive = activeTarget && activeTarget.id === t.id;
+        const isDisc = Boolean(discovered[t.id]);
+        const isFire = t.tempC > 100;
+        const isHazard = !isHumanTempPlausible(t.tempC);
+        const col = isActive ? "#ffffff"
+          : isFire ? "#ef4444"
+          : isHazard ? "#f59e0b"
+          : t.priority === "P1" ? "#22c55e"
+          : "#38bdf8";
+
+        const bw = isActive ? 28 : 22, bh = isActive ? 28 : 22;
+        satHudX.strokeStyle = col;
+        satHudX.lineWidth = isActive ? 2.2 : 1.7;
+        satHudX.strokeRect(sx - bw / 2, sy - bh / 2, bw, bh);
+
+        const tag = `${t.id} ${t.tempC.toFixed(0)}°C${isDisc ? (t.priority === "P3" ? " • HAZ" : " • " + t.priority) : ""}`;
+        satHudX.font = "bold 9px ui-monospace, Menlo, monospace";
+        const tw = satHudX.measureText(tag).width + 6;
+        satHudX.fillStyle = "rgba(5,9,17,0.82)";
+        satHudX.fillRect(sx - bw / 2, sy - bh / 2 - 13, tw, 11);
+        satHudX.fillStyle = col;
+        satHudX.fillText(tag, sx - bw / 2 + 3, sy - bh / 2 - 4);
+      });
+      satHudX.fillStyle = "rgba(5,9,17,0.78)";
+      satHudX.fillRect(8, satHudC.height - 22, 232, 16);
+      satHudX.fillStyle = "#fcd34d";
+      satHudX.font = "bold 9px ui-monospace, monospace";
+      satHudX.fillText("PRE-DISASTER BASEMAP • SIM OVERLAY", 13, satHudC.height - 11);
+    }
+
+    function resize() {
+      if (activeAppView !== "sim") return;
+      const r = vp.getBoundingClientRect();
+      const w = Math.max(100, Math.floor(r.width || 0));
+      const h = Math.max(100, Math.floor(r.height || 0));
+      if (renderer) renderer.setSize(w, h, false);
+      camera.aspect = w / h; camera.updateProjectionMatrix();
+      [uwbC, rgbC, thC, mapC, satHudC].forEach(c => { const b = c.parentElement.getBoundingClientRect(); c.width = Math.max(10, b.width); c.height = Math.max(10, b.height); });
+    }
+    window.addEventListener("resize", resize);
+
+    tCanvas.addEventListener("pointerdown", e => { orbit.drag = true; orbit.lx = e.clientX; orbit.ly = e.clientY; camMode = "overview"; });
+    window.addEventListener("pointermove", e => {
+      if (orbit.drag) {
+        orbit.theta -= (e.clientX - orbit.lx) * 0.008;
+        orbit.phi = Math.max(0.25, Math.min(1.42, orbit.phi - (e.clientY - orbit.ly) * 0.007));
+        orbit.lx = e.clientX; orbit.ly = e.clientY;
+      }
+      if (mapRot.drag) {
+        mapRot.yaw += (e.clientX - mapRot.lx) * 0.012;
+        mapRot.pitch = Math.max(0.2, Math.min(1.25, mapRot.pitch + (e.clientY - mapRot.ly) * 0.008));
+        mapRot.lx = e.clientX; mapRot.ly = e.clientY;
+      }
+    });
+    window.addEventListener("pointerup", () => { orbit.drag = false; mapRot.drag = false; });
+    window.addEventListener("pointercancel", () => { orbit.drag = false; mapRot.drag = false; });
+    if (typeof ResizeObserver !== "undefined" && vp) {
+      try { new ResizeObserver(() => resize()).observe(vp); } catch (_) {}
+    }
+    let webglLost = false;
+    tCanvas.addEventListener("webglcontextlost", e => {
+      e.preventDefault();
+      webglLost = true;
+      $("alert-banner").classList.remove("hidden");
+      $("alert-text").textContent = "WEBGL CONTEXT LOST — Waiting for GPU recovery";
+      log("WebGL context lost — rendering paused safely.", "text-amber-300");
+    });
+    tCanvas.addEventListener("webglcontextrestored", () => {
+      webglLost = false;
+      log("WebGL context restored — resuming 3D rendering.", "text-emerald-300");
+      resize();
+    });
+    mapC.addEventListener("pointerdown", e => { mapRot.drag = true; mapRot.lx = e.clientX; mapRot.ly = e.clientY; });
+    tCanvas.addEventListener("wheel", e => { e.preventDefault(); orbit.radius = Math.max(12, Math.min(115, orbit.radius + e.deltaY * 0.04)); }, { passive: false });
+
+    $("btn-scn-plane").onclick = () => { scnKey="plane"; scenario={...SCENARIOS.plane}; if (scene && scene.fog) scene.fog.color.setHex(scenario.sky); if (renderer && renderer.setClearColor) renderer.setClearColor(scenario.sky); resetSim(); };
+    $("btn-scn-collapse").onclick = () => { scnKey="collapse"; scenario=SCENARIOS.collapse; resetSim(); };
+    $("btn-play").onclick = () => { running=!running; $("btn-play").textContent = running?"Pause":"Resume"; };
+    $("btn-speed").onclick = () => { simSpeed = simSpeed===1?2:1; $("btn-speed").textContent = `${simSpeed}x`; };
+    let _caseCounter = 0;
+
+    // 25 Real-World-Inspired Plane Crash Cases (Diverse Terrains: NOT all mountains!)
+    const PLANE_CASES = [
+      { name: "Kozhikode Tabletop Runway Overrun", terrain: "Coastal Tabletop Runway", coords: "11.1368°N 75.9553°E", lat: 11.1368, lon: 75.9553, satZoom: 15, sky: 0x0f1f2b, ground: 0x2a3b2e, ambientTempC: 27, coldBattMultiplier: 1.0, sunFactor: 0.35, rfAttenDbPerM: 6.2 },
+      { name: "Mangalore Airport Slope Overrun", terrain: "Hilltop Laterite Runway", coords: "12.9613°N 74.8901°E", lat: 12.9613, lon: 74.8901, satZoom: 15, sky: 0x101c28, ground: 0x3b2f28, ambientTempC: 28, coldBattMultiplier: 1.0, sunFactor: 0.50, rfAttenDbPerM: 6.5 },
+      { name: "Charkhi Dadri Plains Debris Field", terrain: "Open Agricultural Plains", coords: "28.6003°N 76.2673°E", lat: 28.6003, lon: 76.2673, satZoom: 14, sky: 0x18202c, ground: 0x453d2e, ambientTempC: 22, coldBattMultiplier: 1.0, sunFactor: 0.72, rfAttenDbPerM: 5.5 },
+      { name: "Ahmedabad Urban Takeoff Site", terrain: "Flat Urban Perimeter", coords: "23.0772°N 72.6347°E", lat: 23.0772, lon: 72.6347, satZoom: 16, sky: 0x1b1e28, ground: 0x3c3733, ambientTempC: 36, coldBattMultiplier: 1.05, sunFactor: 0.78, rfAttenDbPerM: 7.4 },
+      { name: "Kaziranga 'The Hump' Grassland", terrain: "Dense Forest & Wetland", coords: "26.5775°N 93.1711°E", lat: 26.5775, lon: 93.1711, satZoom: 14, sky: 0x0d1e20, ground: 0x223826, ambientTempC: 25, coldBattMultiplier: 1.0, sunFactor: 0.42, rfAttenDbPerM: 7.0 },
+      { name: "Kedarnath Garhwal Ridge Crash", terrain: "High-Altitude Alpine Ridge", coords: "30.7333°N 79.0669°E", lat: 30.7333, lon: 79.0669, satZoom: 14, sky: 0x0b1524, ground: 0x2d353b, ambientTempC: -4, coldBattMultiplier: 1.35, sunFactor: 0.55, rfAttenDbPerM: 6.5 },
+      { name: "Lukla Himalayan Approach Slope", terrain: "Steep Mountain Airstrip", coords: "27.6869°N 86.7314°E", lat: 27.6869, lon: 86.7314, satZoom: 15, sky: 0x0e1d30, ground: 0x343d44, ambientTempC: -2, coldBattMultiplier: 1.30, sunFactor: 0.58, rfAttenDbPerM: 6.6 },
+      { name: "Osutaka Ridge Forested Crash", terrain: "Forested Mountain Ridge", coords: "36.0005°N 138.6855°E", lat: 36.0005, lon: 138.6855, satZoom: 14, sky: 0x0d1822, ground: 0x223328, ambientTempC: 16, coldBattMultiplier: 1.05, sunFactor: 0.48, rfAttenDbPerM: 6.9 },
+      { name: "Tenerife Foggy Runway Collision", terrain: "Island Airport Runway", coords: "28.4827°N 16.3415°W", lat: 28.4827, lon: -16.3415, satZoom: 16, sky: 0x1a2028, ground: 0x383a3e, ambientTempC: 18, coldBattMultiplier: 1.0, sunFactor: 0.25, rfAttenDbPerM: 6.0 },
+      { name: "Ermenonville Forest Impact", terrain: "Temperate Dense Forest", coords: "49.1467°N 2.6331°E", lat: 49.1467, lon: 2.6331, satZoom: 15, sky: 0x0f1a20, ground: 0x253224, ambientTempC: 9, coldBattMultiplier: 1.12, sunFactor: 0.40, rfAttenDbPerM: 7.2 },
+      { name: "Hudson River Bank Ditching", terrain: "Urban River Shoreline", coords: "40.7695°N 74.0046°W", lat: 40.7695, lon: -74.0046, satZoom: 15, sky: 0x132030, ground: 0x243440, ambientTempC: -6, coldBattMultiplier: 1.38, sunFactor: 0.55, rfAttenDbPerM: 6.4 },
+      { name: "San Francisco Seawall Shortfall", terrain: "Coastal Runway Seawall", coords: "37.6140°N 122.3578°W", lat: 37.6140, lon: -122.3578, satZoom: 16, sky: 0x162432, ground: 0x2d3a42, ambientTempC: 19, coldBattMultiplier: 1.0, sunFactor: 0.80, rfAttenDbPerM: 5.8 },
+      { name: "Everglades Sawgrass Marsh Crash", terrain: "Flat Tropical Marshland", coords: "25.9228°N 80.5858°W", lat: 25.9228, lon: -80.5858, satZoom: 14, sky: 0x142228, ground: 0x2e3c2c, ambientTempC: 29, coldBattMultiplier: 1.0, sunFactor: 0.72, rfAttenDbPerM: 7.8 },
+      { name: "Mount Erebus Ice Slope Impact", terrain: "Polar Glacial Icefield", coords: "77.4167°S 167.4667°E", lat: -77.4167, lon: 167.4667, satZoom: 13, sky: 0x1c2b3c, ground: 0x5c6b78, ambientTempC: -22, coldBattMultiplier: 1.65, sunFactor: 0.45, rfAttenDbPerM: 6.0 },
+      { name: "Mojave High-Desert Forced Landing", terrain: "Arid Open Desert", coords: "35.0110°N 115.4734°W", lat: 35.0110, lon: -115.4734, satZoom: 14, sky: 0x241e18, ground: 0x5a4a36, ambientTempC: 39, coldBattMultiplier: 1.12, sunFactor: 0.92, rfAttenDbPerM: 5.2 },
+      { name: "Riyadh Desert Airport Fire", terrain: "Arid Runway Apron", coords: "24.7098°N 46.7252°E", lat: 24.7098, lon: 46.7252, satZoom: 15, sky: 0x261f1a, ground: 0x544838, ambientTempC: 41, coldBattMultiplier: 1.15, sunFactor: 0.90, rfAttenDbPerM: 5.6 },
+      { name: "Chicago O'Hare Field Crash", terrain: "Flat Airport Perimeter", coords: "41.9742°N 87.9073°W", lat: 41.9742, lon: -87.9073, satZoom: 15, sky: 0x151e2a, ground: 0x353b34, ambientTempC: 17, coldBattMultiplier: 1.02, sunFactor: 0.68, rfAttenDbPerM: 6.1 },
+      { name: "Nagoya Approach Runway Crash", terrain: "Suburban Airport Zone", coords: "35.2550°N 136.9244°E", lat: 35.2550, lon: 136.9244, satZoom: 15, sky: 0x171d29, ground: 0x34383e, ambientTempC: 21, coldBattMultiplier: 1.0, sunFactor: 0.58, rfAttenDbPerM: 6.7 },
+      { name: "Lockerbie Rural Hillside Field", terrain: "Rolling Countryside", coords: "55.1200°N 3.3500°W", lat: 55.1200, lon: -3.3500, satZoom: 14, sky: 0x0c131d, ground: 0x283229, ambientTempC: 4, coldBattMultiplier: 1.18, sunFactor: 0.22, rfAttenDbPerM: 6.3 },
+      { name: "Peggy's Cove Rocky Coastline", terrain: "Rugged Coastal Cliff", coords: "44.4928°N 63.9175°W", lat: 44.4928, lon: -63.9175, satZoom: 15, sky: 0x0e1924, ground: 0x30373c, ambientTempC: 11, coldBattMultiplier: 1.10, sunFactor: 0.30, rfAttenDbPerM: 6.4 },
+      { name: "Medan Smoky Jungle Approach", terrain: "Smoke-Filled Tropical Forest", coords: "3.5581°N 98.6717°E", lat: 3.5581, lon: 98.6717, satZoom: 14, sky: 0x1d1c18, ground: 0x2a3324, ambientTempC: 31, coldBattMultiplier: 1.02, sunFactor: 0.20, rfAttenDbPerM: 7.3 },
+      { name: "Guam Nimitz Hill Approach", terrain: "Tropical Coastal Ridge", coords: "13.4519°N 144.7167°E", lat: 13.4519, lon: 144.7167, satZoom: 15, sky: 0x0e1b26, ground: 0x253828, ambientTempC: 27, coldBattMultiplier: 1.0, sunFactor: 0.35, rfAttenDbPerM: 7.1 },
+      { name: "Andes High-Valley Glacier Site", terrain: "Snowy Mountain Valley", coords: "34.7647°S 70.2856°W", lat: -34.7647, lon: -70.2856, satZoom: 14, sky: 0x102032, ground: 0x48545e, ambientTempC: -14, coldBattMultiplier: 1.52, sunFactor: 0.65, rfAttenDbPerM: 6.3 },
+      { name: "Siberian Tundra Emergency Landing", terrain: "Frozen Open Tundra", coords: "63.5011°N 114.0322°E", lat: 63.5011, lon: 114.0322, satZoom: 13, sky: 0x122234, ground: 0x4c5860, ambientTempC: -19, coldBattMultiplier: 1.60, sunFactor: 0.38, rfAttenDbPerM: 6.1 },
+      { name: "Belle Harbor Coastal Suburb", terrain: "Flat Coastal Residential", coords: "40.5768°N 73.8496°W", lat: 40.5768, lon: -73.8496, satZoom: 16, sky: 0x152230, ground: 0x353b42, ambientTempC: 10, coldBattMultiplier: 1.12, sunFactor: 0.62, rfAttenDbPerM: 7.5 }
+    ];
+
+    // 25 Real-World-Inspired Building / Structural Collapse Cases
+    const COLLAPSE_CASES = [
+      { name: "Delhi Old-City Residential Collapse", terrain: "Dense Urban Residential", coords: "28.6139°N 77.2090°E", lat: 28.6139, lon: 77.2090, satZoom: 18, sky: 0x0f1726, ground: 0x333942, ambientTempC: 29, coldBattMultiplier: 1.0, sunFactor: 0.45, rfAttenDbPerM: 9.0 },
+      { name: "Bhuj Gujarat Earthquake Block", terrain: "Seismic Concrete District", coords: "23.2420°N 69.6669°E", lat: 23.2420, lon: 69.6669, satZoom: 17, sky: 0x1d1a1c, ground: 0x403a35, ambientTempC: 26, coldBattMultiplier: 1.0, sunFactor: 0.72, rfAttenDbPerM: 8.8 },
+      { name: "Kathmandu Heritage & Apartment Zone", terrain: "Seismic Valley City", coords: "27.7042°N 85.3075°E", lat: 27.7042, lon: 85.3075, satZoom: 17, sky: 0x141d29, ground: 0x3b3532, ambientTempC: 20, coldBattMultiplier: 1.0, sunFactor: 0.55, rfAttenDbPerM: 9.1 },
+      { name: "Rana Plaza Garment Factory Site", terrain: "Multi-Story Factory Block", coords: "23.8461°N 90.2577°E", lat: 23.8461, lon: 90.2577, satZoom: 18, sky: 0x121822, ground: 0x35373b, ambientTempC: 31, coldBattMultiplier: 1.02, sunFactor: 0.50, rfAttenDbPerM: 9.5 },
+      { name: "Sampoong Department Store Seoul", terrain: "Commercial Flat-Slab Ruin", coords: "37.4968°N 127.0156°E", lat: 37.4968, lon: 127.0156, satZoom: 18, sky: 0x121a28, ground: 0x363a42, ambientTempC: 27, coldBattMultiplier: 1.0, sunFactor: 0.48, rfAttenDbPerM: 9.3 },
+      { name: "Surfside Coastal Condo Collapse", terrain: "Beachfront Concrete Tower", coords: "25.8732°N 80.1208°W", lat: 25.8732, lon: -80.1208, satZoom: 18, sky: 0x0e1c2b, ground: 0x3b4046, ambientTempC: 28, coldBattMultiplier: 1.0, sunFactor: 0.56, rfAttenDbPerM: 9.2 },
+      { name: "Gaziantep Quake Apartment Grid", terrain: "Winter Seismic High-Rise", coords: "37.0662°N 37.3833°E", lat: 37.0662, lon: 37.3833, satZoom: 17, sky: 0x0b1220, ground: 0x343840, ambientTempC: -3, coldBattMultiplier: 1.32, sunFactor: 0.25, rfAttenDbPerM: 9.4 },
+      { name: "Antakya Hatay Residential Block", terrain: "Multi-Block Urban Rubble", coords: "36.2021°N 36.1604°E", lat: 36.2021, lon: 36.1604, satZoom: 17, sky: 0x0d1522, ground: 0x3a3734, ambientTempC: 1, coldBattMultiplier: 1.25, sunFactor: 0.30, rfAttenDbPerM: 9.3 },
+      { name: "Mumbai Dongri Tenement Collapse", terrain: "Tight Urban Alleyway", coords: "18.9582°N 72.8380°E", lat: 18.9582, lon: 72.8380, satZoom: 18, sky: 0x101822, ground: 0x32343a, ambientTempC: 30, coldBattMultiplier: 1.0, sunFactor: 0.32, rfAttenDbPerM: 9.6 },
+      { name: "Bhiwandi Industrial Warehouse", terrain: "Logistics Warehouse Frame", coords: "19.2813°N 73.0483°E", lat: 19.2813, lon: 73.0483, satZoom: 17, sky: 0x151822, ground: 0x3a3638, ambientTempC: 32, coldBattMultiplier: 1.02, sunFactor: 0.44, rfAttenDbPerM: 8.7 },
+      { name: "Chennai Moulivakkam Tower Site", terrain: "Under-Construction High-Rise", coords: "13.0206°N 80.1436°E", lat: 13.0206, lon: 80.1436, satZoom: 17, sky: 0x101c28, ground: 0x393836, ambientTempC: 29, coldBattMultiplier: 1.0, sunFactor: 0.38, rfAttenDbPerM: 9.1 },
+      { name: "Ronan Point Panel Block London", terrain: "Precast Panel Tower", coords: "51.5194°N 0.0173°E", lat: 51.5194, lon: 0.0173, satZoom: 18, sky: 0x141b26, ground: 0x36393e, ambientTempC: 12, coldBattMultiplier: 1.08, sunFactor: 0.34, rfAttenDbPerM: 8.9 },
+      { name: "Highland Towers Landslide Slope", terrain: "Hillside Retaining Failure", coords: "3.1757°N 101.7667°E", lat: 3.1757, lon: 101.7667, satZoom: 17, sky: 0x0d1b20, ground: 0x2d352e, ambientTempC: 26, coldBattMultiplier: 1.0, sunFactor: 0.28, rfAttenDbPerM: 9.4 },
+      { name: "Royal Plaza Hotel Thailand", terrain: "Mid-Rise Hotel Pancake", coords: "14.9799°N 102.0978°E", lat: 14.9799, lon: 102.0978, satZoom: 18, sky: 0x141d26, ground: 0x3a3936, ambientTempC: 30, coldBattMultiplier: 1.0, sunFactor: 0.62, rfAttenDbPerM: 9.0 },
+      { name: "Canterbury TV Building NZ", terrain: "Downtown Office Collapse", coords: "43.5321°S 172.6429°E", lat: -43.5321, lon: 172.6429, satZoom: 18, sky: 0x141c28, ground: 0x373a3e, ambientTempC: 19, coldBattMultiplier: 1.0, sunFactor: 0.64, rfAttenDbPerM: 9.2 },
+      { name: "Mexico City Roma Quake Block", terrain: "Soft-Soil Urban Collapse", coords: "19.4194°N 99.1626°W", lat: 19.4194, lon: -99.1626, satZoom: 18, sky: 0x181c28, ground: 0x3c3834, ambientTempC: 22, coldBattMultiplier: 1.0, sunFactor: 0.68, rfAttenDbPerM: 9.1 },
+      { name: "L'Aquila Historic Stone District", terrain: "Masonry Quake Rubble", coords: "42.3498°N 13.3995°E", lat: 42.3498, lon: 13.3995, satZoom: 17, sky: 0x0e1624, ground: 0x3c3a36, ambientTempC: 6, coldBattMultiplier: 1.15, sunFactor: 0.28, rfAttenDbPerM: 8.6 },
+      { name: "Bam Iran Citadel Mudbrick Zone", terrain: "Arid Masonry Collapse", coords: "29.1060°N 58.3570°E", lat: 29.1060, lon: 58.3570, satZoom: 16, sky: 0x1c1816, ground: 0x4b3f33, ambientTempC: 4, coldBattMultiplier: 1.18, sunFactor: 0.35, rfAttenDbPerM: 8.4 },
+      { name: "Kobe Hanshin Urban Office Block", terrain: "Elevated Viaduct & Office", coords: "34.6901°N 135.1955°E", lat: 34.6901, lon: 135.1955, satZoom: 17, sky: 0x0d1522, ground: 0x32363c, ambientTempC: 3, coldBattMultiplier: 1.22, sunFactor: 0.22, rfAttenDbPerM: 9.2 },
+      { name: "Lotus Riverside Block 7 Shanghai", terrain: "Toppled Foundation Tower", coords: "31.1160°N 121.3910°E", lat: 31.1160, lon: 121.3910, satZoom: 18, sky: 0x101824, ground: 0x353b3a, ambientTempC: 24, coldBattMultiplier: 1.0, sunFactor: 0.42, rfAttenDbPerM: 9.0 },
+      { name: "Edifício Liberdade Rio Center", terrain: "City-Core Office Trio", coords: "22.9096°S 43.1763°W", lat: -22.9096, lon: -43.1763, satZoom: 18, sky: 0x121926, ground: 0x3a3734, ambientTempC: 26, coldBattMultiplier: 1.0, sunFactor: 0.46, rfAttenDbPerM: 9.3 },
+      { name: "Hyatt Regency Atrium Walkway", terrain: "Suspended Steel/Concrete Atrium", coords: "39.0837°N 94.5786°W", lat: 39.0837, lon: -94.5786, satZoom: 18, sky: 0x111826, ground: 0x37383e, ambientTempC: 25, coldBattMultiplier: 1.0, sunFactor: 0.40, rfAttenDbPerM: 8.8 },
+      { name: "Lagos Ikoyi High-Rise Collapse", terrain: "Multi-Story Concrete Frame", coords: "6.4541°N 3.4348°E", lat: 6.4541, lon: 3.4348, satZoom: 18, sky: 0x141d26, ground: 0x393832, ambientTempC: 30, coldBattMultiplier: 1.0, sunFactor: 0.58, rfAttenDbPerM: 9.3 },
+      { name: "Weiguan Jinlong Tainan Tower", terrain: "Toppled Apartment Block", coords: "23.0056°N 120.2586°E", lat: 23.0056, lon: 120.2586, satZoom: 18, sky: 0x0e1622, ground: 0x34383e, ambientTempC: 15, coldBattMultiplier: 1.05, sunFactor: 0.25, rfAttenDbPerM: 9.4 },
+      { name: "Kolkata Metro Trench Cave-In", terrain: "Subterranean Urban Excavation", coords: "22.5726°N 88.3639°E", lat: 22.5726, lon: 88.3639, satZoom: 17, sky: 0x101820, ground: 0x2d3138, ambientTempC: 30, coldBattMultiplier: 1.0, sunFactor: 0.35, rfAttenDbPerM: 9.5 }
+    ];
+
+    function randRange(min, max) { return min + Math.random() * (max - min); }
+    function generateRandomScenario() {
+      _caseCounter++;
+      // Strictly stay inside the CURRENT scenario type (plane stays plane, collapse stays collapse!)
+      const pool = scnKey === "collapse" ? COLLAPSE_CASES : PLANE_CASES;
+      const others = pool.filter(c => !scenario || !String(scenario.name || "").startsWith(c.name));
+      let tpl;
+      if (scnKey === "plane") {
+        // Exactly ~1 in 10 (10%) airport/runway; 9 in 10 (90%) mountain, valley, coast, forest, desert, etc.
+        const airportPool = others.filter(c => getTerrainKind(c, "plane") === "runway");
+        const wildPool = others.filter(c => getTerrainKind(c, "plane") !== "runway");
+        const chooseAirport = Math.random() < 0.10 && airportPool.length > 0;
+        const pickFrom = chooseAirport ? airportPool : (wildPool.length ? wildPool : others);
+        tpl = pickFrom[Math.floor(Math.random() * pickFrom.length)];
+      } else {
+        tpl = others[Math.floor(Math.random() * others.length)];
+      }
+      const base = SCENARIOS[scnKey];
+      const survivorCount = 2 + Math.floor(Math.random() * 5); // 2 to 6 survivors
+      const decoyCount = 1 + Math.floor(Math.random() * 2);    // 1 to 2 heat/fire decoys
+      const targets = [];
+      for (let i = 0; i < survivorCount; i++) {
+        const isBuried = Math.random() < 0.45;
+        const depth = isBuried ? -Number(randRange(0.7, 2.8).toFixed(1)) : 0.0;
+        const tempC = isBuried
+          ? Number(randRange(scnKey === "plane" && tpl.ambientTempC < 5 ? 19.0 : 24.5, 34.8).toFixed(1))
+          : Number(randRange(33.8, 36.7).toFixed(1));
+        const rpm = Math.floor(randRange(10, 22));
+        const x = Number(randRange(-11.5, 11.5).toFixed(1));
+        const z = Number(randRange(-9.5, 9.5).toFixed(1));
+        targets.push({
+          id: `T-0${i + 1}`,
+          name: isBuried
+            ? `Survivor #${i + 1} — Trapped (${tempC}°C)`
+            : `Survivor #${i + 1} — Surface (${tempC}°C)`,
+          x, z,
+          humanY: isBuried ? 0.35 : 0.25,
+          surfaceY: isBuried ? Number(randRange(1.8, 3.2).toFixed(1)) : 0.2,
+          depthM: depth,
+          tempC,
+          rgbVisible: !isBuried,
+          hasBreathing: true,
+          rpm,
+          priority: isBuried ? "P2" : "P1",
+          label: isBuried ? "deep_breathing" : "human_alive"
+        });
+      }
+      for (let j = 0; j < decoyCount; j++) {
+        const isFire = j === 0 || Math.random() < 0.5;
+        const tempC = isFire ? Number(randRange(125, 195).toFixed(1)) : Number(randRange(43, 56).toFixed(1));
+        const x = Number(randRange(-10.5, 11.5).toFixed(1));
+        const z = Number(randRange(-8.5, 8.5).toFixed(1));
+        targets.push({
+          id: `T-0${survivorCount + j + 1}`,
+          name: isFire
+            ? (scnKey === "plane" ? `Fuel / Engine Fire (${tempC}°C)` : `Electrical Fire (${tempC}°C)`)
+            : `Heated Debris (${tempC}°C)`,
+          x, z,
+          humanY: isFire ? 0.9 : 0.35,
+          surfaceY: isFire ? 1.8 : 0.7,
+          depthM: 0.0,
+          tempC,
+          rgbVisible: false,
+          hasBreathing: false,
+          rpm: 0,
+          priority: "P3",
+          label: isFire ? (scnKey === "plane" ? "fuel_fire" : "fire_hazard") : "normal_heat_debris"
+        });
+      }
+      const wps = [{ x: -16, z: 14 }];
+      targets.slice(0, 6).forEach(t => wps.push({ x: t.x, z: t.z }));
+      wps.push({ x: -16, z: 14 });
+      scenario = {
+        ...base,
+        name: `${tpl.name} (${tpl.terrain})`,
+        terrain: tpl.terrain,
+        coords: tpl.coords,
+        sky: tpl.sky,
+        ground: tpl.ground,
+        lat: tpl.lat,
+        lon: tpl.lon,
+        satZoom: tpl.satZoom,
+        ambientTempC: tpl.ambientTempC,
+        coldBattMultiplier: tpl.coldBattMultiplier,
+        sunFactor: tpl.sunFactor,
+        rfAttenDbPerM: tpl.rfAttenDbPerM,
+        envSeed: Math.floor(Math.random() * 10000) + 1,
+        waypoints: wps,
+        targets
+      };
+      if (typeof scene !== "undefined" && scene && scene.fog) {
+        scene.fog.color.setHex(tpl.sky);
+        if (typeof renderer !== "undefined" && renderer && renderer.setClearColor) renderer.setClearColor(tpl.sky);
+      }
+      resetSim();
+      log(`[CASE #${_caseCounter}] ${tpl.name} — ${tpl.terrain} | ${survivorCount} survivor(s), ${decoyCount} decoy(s) | ${tpl.ambientTempC}°C`, "text-cyan-300");
+    }
+    $("btn-reset").onclick = generateRandomScenario;
+    $("btn-flight-start").onclick = () => {
+      resetSim();
+      running = true;
+      camMode = "follow";
+      $("btn-play").textContent = "Pause";
+      log("SAR flight started — drone following the simulated search route.", "text-emerald-300");
+    };
+    $("btn-flight-follow").onclick = () => {
+      camMode = "follow";
+      log("Camera locked to the rescue drone.", "text-cyan-300");
+    };
+    $("btn-flight-rth").onclick = () => {
+      networkLost = false;
+      activeTarget = null;
+      podTargetDrop = 0;
+      missionState = "SMART_RTH";
+      rotorsActive = true;
+      running = true;
+      camMode = "follow";
+      $("btn-play").textContent = "Pause";
+      $("alert-banner").classList.add("hidden");
+      log("Operator demo command: return-to-base sequence initiated.", "text-amber-300");
+    };
+    $("vis-rgb").onclick = () => { visionMode="rgb"; applyVision(); };
+    $("vis-thermal").onclick = () => { visionMode="thermal"; applyVision(); };
+    $("vis-xray").onclick = () => { visionMode="xray"; applyVision(); };
+    $("vis-sat").onclick = () => { visionMode="sat"; applyVision(); };
+    $("cam-overview").onclick = () => camMode="overview";
+    $("cam-follow").onclick = () => camMode="follow";
+    $("cam-pod").onclick = () => camMode="pod";
+    $("cam-top").onclick = () => camMode="top";
+    $("btn-net-loss").onclick = () => {
+      networkLost = !networkLost; disconnectElapsed = 0;
+      $("alert-banner").classList.toggle("hidden", !networkLost);
+      $("alert-text").textContent = "NETWORK LOST — Tiered Buffer / Climb / RTH";
+      log(networkLost ? "Network LOST — buffering alerts locally." : "Network restored.", networkLost ? "text-amber-300" : "text-emerald-300");
+    };
+    $("btn-triple-loss").onclick = () => {
+      if (!tripleLost) { battery = Math.min(battery, 15); activateTripleLoss("TRIPLE-LOSS"); }
+      else { tripleLost = networkLost = gpsLost = lowBatt = false; battery = 88; missionState = "SCAN"; $("alert-banner").classList.add("hidden"); $("btn-triple-loss").textContent = "Triple-Loss Protocol"; log("All 3 systems restored.", "text-emerald-300"); }
+    };
+    $("btn-restore").onclick = () => { tripleLost = networkLost = gpsLost = lowBatt = false; battery = 88; missionState = "SCAN"; $("alert-banner").classList.add("hidden"); $("btn-triple-loss").textContent = "Triple-Loss Protocol"; };
+    $("btn-copy").onclick = () => { navigator.clipboard?.writeText($("json-out").textContent); $("btn-copy").textContent = "Copied!"; setTimeout(()=>$("btn-copy").textContent="Copy", 1000); };
+
+
+    function setRightTab(active) {
+      $("multi-victim-module").classList.toggle("hidden", active !== "mv");
+      $("flight-deck").classList.toggle("hidden", active !== "flight");
+      $("json-panel").classList.toggle("hidden", active !== "json");
+      $("mv-engine-status").classList.toggle("hidden", active !== "mv");
+      $("flight-phase").classList.toggle("hidden", active !== "flight");
+      $("btn-copy").classList.toggle("hidden", active !== "json");
+      ["mv","flight","json"].forEach(k => {
+        $(`tab-${k}`).className = "btn px-2 py-0.5 rounded " + (k === active ? "bg-cyan-600 text-white font-semibold" : "text-slate-300");
+      });
+    }
+    $("tab-mv").onclick = () => setRightTab("mv");
+    $("tab-flight").onclick = () => setRightTab("flight");
+    $("tab-json").onclick = () => setRightTab("json");
+
+    let last = performance.now(), acc = 0;
+    function loop(ts) {
+      requestAnimationFrame(loop);
+      const dt = (ts - last) / 1000; last = ts;
+      if (activeAppView === "sim") {
+        try {
+          step(Math.min(dt, 0.05));
+          if (renderer && !webglLost) renderer.render(scene, camera);
+          drawSatHud();
+          drawPanels();
+        } catch (err) {
+          console.error("Simulator frame error:", err);
+        }
+      }
+      acc += dt;
+      if (acc > 0.15) {
+        acc = 0;
+        if (activeAppView === "sim") updateUI();
+        else renderDashboard();
+      }
+    }
+
+    // --- Unified View Switcher (No Page Reload, Zero Broken Links) ---
+    function openSimulator(autoStartFlight = true) {
+      activeAppView = "sim";
+      $("view-dashboard").classList.add("hidden");
+      $("view-simulator").classList.remove("hidden");
+      if (!simLaunchedOnce) {
+        simLaunchedOnce = true;
+        resetSim();
+      }
+      // Flush layout synchronously so Three.js canvas never initializes at 0x0
+      resize();
+      requestAnimationFrame(() => {
+        resize();
+        if (autoStartFlight) {
+          running = true;
+          camMode = "follow";
+          $("btn-play").textContent = "Pause";
+          setRightTab("flight");
+          log("Launched directly from Jeevan-Scan Dashboard (no-scroll mode).", "text-emerald-300");
+        }
+      });
+      // Mark all 12 live modules active as simulator runs
+      DASH_MODULES.forEach(m => {
+        if (!dashData[m.name]) dashData[m.name] = { live: true };
+      });
+      $("load-note").textContent = "Live sync from 3D Simulator";
+      renderDashboard();
+    }
+
+    function openDashboard() {
+      activeAppView = "dash";
+      $("view-simulator").classList.add("hidden");
+      $("view-dashboard").classList.remove("hidden");
+      renderDashboard();
+    }
+
+    function updateClock() {
+      const now = new Date();
+      $("sys-clock").textContent = now.toLocaleDateString("en-IN") + " " + now.toLocaleTimeString("en-IN", { hour12: false });
+    }
+    setInterval(updateClock, 1000);
+    updateClock();
+
+    function dashStatusOf(name) {
+      return dashData[name] != null ? "AVAILABLE" : "NOT AVAILABLE";
+    }
+
+    function renderDashboard() {
+      // Live sync from simulator discoveries if simulator has been launched
+      if (simLaunchedOnce) {
+        const list = Object.values(discovered || {});
+        if (list.length !== (renderDashboard._lastSavedCount || 0)) { renderDashboard._lastSavedCount = list.length; saveState(); }
+        const humanLabels = new Set(["human_alive", "deep_breathing"]);
+        const cands = list.filter(d => humanLabels.has(d.label) && d.human_probability !== "LOW");
+        const high = cands.filter(d => Number(d.confidence_pct || 0) >= 75);
+        const p1 = list.filter(d => d.priority === "P1").length;
+        const p2 = list.filter(d => d.priority === "P2").length;
+        const p3 = list.filter(d => d.priority === "P3").length;
+        dashData["Victim Register"] = { total_records: list.length, possible_candidates: cands.length, high_priority_reviews: high.length };
+        dashData["Dispatch Report"] = { total_dispatch_records: list.filter(d => d.dispatch_status === "RESCUE_TEAM_NOTIFIED").length, priority_summary: { P1: p1, P2: p2, P3: p3 } };
+        dashData["Emergency Manager"] = {
+          emergency_management: {
+            alert_level: tripleLost ? "CRITICAL" : networkLost ? "HIGH" : cands.length > 0 ? "MODERATE" : "NORMAL",
+            system_status: missionState,
+            communication_status: networkLost ? "LINK LOST (BUFFERED)" : "LINK 98%"
+          }
+        };
+      }
+
+      const total = DASH_MODULES.length;
+      const avail = DASH_MODULES.filter(m => dashData[m.name] != null).length;
+      $("kpi-total").textContent = total;
+      $("kpi-avail").textContent = avail;
+      $("kpi-miss").textContent = total - avail;
+      $("kpi-pct").textContent = `${Math.round((avail / total) * 100)}%`;
+
+      $("module-grid").innerHTML = DASH_MODULES.map(m => {
+        const ok = dashData[m.name] != null;
+        return `<div class="bg-slate-950 border border-slate-800 rounded px-2.5 py-2 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <div class="text-[11px] font-medium text-slate-200 truncate">${escHtml(m.name)}</div>
+            <div class="text-[8.5px] text-slate-500 mono truncate">${escHtml(m.file)}</div>
+          </div>
+          <span class="shrink-0 text-[9px] px-1.5 py-0.5 rounded mono ${ok ? "badge-ok" : "badge-miss"}">${ok ? "OK" : "N/A"}</span>
+        </div>`;
+      }).join("");
+
+      $("sensor-list").innerHTML = DASH_SENSORS.map(s => {
+        const ok = dashData[s] != null;
+        return `<div class="bg-slate-950 border border-slate-800 rounded px-2.5 py-1.5 flex items-center justify-between text-[11px]">
+          <span class="text-slate-200">${escHtml(s)}</span>
+          <span class="text-[9.5px] px-2 py-0.5 rounded mono ${ok ? "badge-ok" : "badge-miss"}">${dashStatusOf(s)}</span>
+        </div>`;
+      }).join("");
+
+      const vr = dashData["Victim Register"];
+      $("vr-badge").textContent = vr ? "AVAILABLE" : "WAITING";
+      $("vr-badge").className = `text-[10px] px-2 py-0.5 rounded mono ${vr ? "badge-ok" : "badge-miss"}`;
+      $("vr-total").textContent = vr ? (vr.total_records ?? 0) : 0;
+      $("vr-cand").textContent = vr ? (vr.possible_candidates ?? 0) : 0;
+      $("vr-high").textContent = vr ? (vr.high_priority_reviews ?? 0) : 0;
+
+      const dp = dashData["Dispatch Report"];
+      $("dp-badge").textContent = dp ? "AVAILABLE" : "WAITING";
+      $("dp-badge").className = `text-[10px] px-2 py-0.5 rounded mono ${dp ? "badge-ok" : "badge-miss"}`;
+      $("dp-total").textContent = dp ? (dp.total_dispatch_records ?? 0) : 0;
+      const pr = (dp && dp.priority_summary) || {};
+      $("dp-p1").textContent = pr.P1 ?? 0;
+      $("dp-p2").textContent = pr.P2 ?? 0;
+      $("dp-p3").textContent = pr.P3 ?? 0;
+
+      const emWrap = dashData["Emergency Manager"];
+      const em = emWrap && emWrap.emergency_management ? emWrap.emergency_management : null;
+      const lvl = em ? (em.alert_level || "NORMAL") : "NORMAL";
+      $("em-level").textContent = lvl;
+      $("em-sys").textContent = em ? (em.system_status || "READY") : "READY";
+      $("em-comm").textContent = em ? (em.communication_status || "LINK 98%") : "LINK 98%";
+      $("em-alert-badge").textContent = lvl;
+      $("em-alert-badge").className = "text-[10px] px-2 py-0.5 rounded mono " +
+        (lvl === "HIGH" || lvl === "CRITICAL" ? "badge-err" : lvl === "MODERATE" ? "badge-warn" : "badge-ok");
+    }
+
+    // Wire Dashboard Buttons
+    $("btn-launch-sim").onclick = () => openSimulator(true);
+    $("btn-back-dash").onclick = openDashboard;
+
+    $("file-input").addEventListener("change", async e => {
+      const files = Array.from(e.target.files || []);
+      let loaded = 0;
+      const errors = [], skipped = [];
+      for (const f of files) {
+        const match = DASH_MODULES.find(m => m.file === f.name);
+        if (!match) { skipped.push(f.name); continue; }
+        try {
+          const parsed = JSON.parse(await f.text());
+          if (!parsed || typeof parsed !== "object") throw new Error("Expected JSON object");
+          dashData[match.name] = parsed;
+          loaded++;
+        } catch (err) {
+          errors.push(`${f.name} (${err.message})`);
+        }
+      }
+      const notes = [`Loaded ${loaded} JSON file(s).`];
+      if (skipped.length) notes.push(`Unrecognized: ${skipped.join(", ")}.`);
+      if (errors.length) notes.push(`Invalid JSON: ${errors.join("; ")}.`);
+      $("status-msg").textContent = notes.join(" ");
+      $("load-note").textContent = `${DASH_MODULES.filter(m => dashData[m.name] != null).length}/12 loaded`;
+      saveState();
+      renderDashboard();
+    });
+
+    $("btn-sample").onclick = () => {
+      DASH_MODULES.forEach(m => { dashData[m.name] = { status: "OK", simulated: true }; });
+      dashData["Victim Register"] = { total_records: 7, possible_candidates: 5, high_priority_reviews: 3 };
+      dashData["Dispatch Report"] = { total_dispatch_records: 5, priority_summary: { P1: 3, P2: 2, P3: 2 } };
+      dashData["Emergency Manager"] = {
+        emergency_management: { alert_level: "MODERATE", system_status: "ACTIVE_SCAN", communication_status: "LINK 98%" }
+      };
+      $("load-note").textContent = "Demo dataset loaded (12/12)";
+      $("status-msg").textContent = "Demo data loaded — click Launch Drone Simulator for live 3D sync.";
+      saveState();
+      renderDashboard();
+    };
+
+    $("btn-export").onclick = () => {
+      const report = {
+        system: "JEEVAN-SCAN",
+        module: "PROFESSIONAL_DASHBOARD",
+        mode: "SIMULATION_ONLY",
+        generated_at: new Date().toISOString(),
+        total_modules: DASH_MODULES.length,
+        available_reports: DASH_MODULES.filter(m => dashData[m.name] != null).length,
+        module_status: Object.fromEntries(DASH_MODULES.map(m => [m.name, dashStatusOf(m.name)])),
+        human_presence_confirmed: false,
+        inference_mode: "SIMULATED_SCENARIO_NO_LIVE_MODEL",
+        thermal_gate: scnKey === "plane" ? "ENV_AWARE_STAGE1_18_TO_40C_PLUS_UWB_STAGE2" : "ENV_AWARE_STAGE1_22_TO_40C_PLUS_UWB_STAGE2",
+        compute_failsafe_note: "PX4/ArduPilot flight controller executes independent RTH if Jetson Orin Nano browns out",
+        tether_safety: "WIND_DAMPED_BREAKAWAY_ARMED",
+        solar_mode: "TRICKLE_CHARGE_AND_STANDBY_RECOVERY",
+        satellite_imagery: "PRE_DISASTER_BASEMAP_WITH_SIM_OVERLAY",
+        emergency_services_contacted: false,
+        human_operator_approved: false,
+        false_negative_policy: "SECTOR_MARKED_FOR_HUMAN_RECHECK",
+        fleet_redundancy: "SINGLE_UAV_PROTOTYPE_SWARM_ROADMAP",
+        scenario: {
+          key: scnKey,
+          name: scenario.name,
+          coords: scenario.coords,
+          ambient_temp_c: scenario.ambientTempC,
+          cold_battery_multiplier: scenario.coldBattMultiplier,
+          uwb_atten_db_per_m: scenario.rfAttenDbPerM,
+          airspace_compliance: scenario.airspaceNote
+        },
+        discovered_targets: Object.values(discovered || {}).map(d => ({
+          id: d.id,
+          name: d.name,
+          priority: d.priority,
+          label: d.label,
+          temp_c: d.temp_c,
+          depth_m: d.depth_m,
+          breathing_rpm: d.rpm,
+          confidence_pct: d.confidence_pct,
+          estimated_rf_atten_db: Number((Math.abs(d.depth_m || 0) * (scenario.rfAttenDbPerM || 0)).toFixed(1)),
+          dispatch_status: d.dispatch_status,
+          requires_human_recheck: d.human_probability !== "LOW" || d.depth_m < -0.5
+        }))
+      };
+      const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "jeevan_scan_dashboard_report.json";
+      a.click();
+      URL.revokeObjectURL(a.href);
+      $("status-msg").textContent = "Exported jeevan_scan_dashboard_report.json";
+    };
+
+    // Keyboard shortcuts (Space: Play/Pause, R: Reset, 1-4: Vision modes, Esc: Dashboard)
+    window.addEventListener("keydown", e => {
+      if (["INPUT", "TEXTAREA", "SELECT"].includes((e.target && e.target.tagName) || "")) return;
+      if (activeAppView !== "sim") return;
+      if (e.code === "Space") { e.preventDefault(); $("btn-play").click(); }
+      else if (e.key === "r" || e.key === "R") { $("btn-reset").click(); }
+      else if (e.key === "1") { $("vis-rgb").click(); }
+      else if (e.key === "2") { $("vis-thermal").click(); }
+      else if (e.key === "3") { $("vis-xray").click(); }
+      else if (e.key === "4") { $("vis-sat").click(); }
+      else if (e.key === "Escape") { openDashboard(); }
+    });
+
+    // Restore persisted session if available
+    const _saved = loadState();
+    if (_saved && _saved.savedAt) {
+      $("status-msg").textContent = `Restored saved session (${new Date(_saved.savedAt).toLocaleTimeString("en-IN", { hour12: false })}).`;
+    }
+
+    if ($("btn-clear-session")) {
+      $("btn-clear-session").onclick = () => {
+        try { localStorage.removeItem(STORAGE_KEY); } catch (_) {}
+        Object.keys(dashData).forEach(k => delete dashData[k]);
+        discovered = {};
+        simLaunchedOnce = false;
+        renderDashboard._lastSavedCount = 0;
+        $("load-note").textContent = "Session cleared";
+        $("load-note").className = "text-[10px] px-2 py-0.5 rounded mono badge-miss";
+        $("status-msg").textContent = "Saved session cleared.";
+        renderDashboard();
+      };
+    }
+
+    // Boot Unified App on Dashboard (start animation loop cleanly)
+    renderDashboard();
+    requestAnimationFrame(loop);
+  </script>
+</body>
+</html>
